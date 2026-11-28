@@ -297,7 +297,8 @@ CREATE TABLE IF NOT EXISTS group_invites (
 
 -- Inventories: what's in the pantry, the food storage, the house. Shared with a group as a
 -- journal is (its items with it). stock: things used up and bought again; home: things kept.
--- shopping_id: the project its "Buy …" tasks go in (made when first needed).
+-- shopping_list_id: the shopping list its low things show on (none: its maker's first).
+-- (shopping_id: the project its "Buy …" tasks went in, before the Shopping page.)
 CREATE TABLE IF NOT EXISTS inventories (
     id          INTEGER PRIMARY KEY,
     user_id     INTEGER NOT NULL REFERENCES users(id) ON DELETE CASCADE,
@@ -305,6 +306,7 @@ CREATE TABLE IF NOT EXISTS inventories (
     name        TEXT NOT NULL,
     kind        TEXT NOT NULL DEFAULT 'stock' CHECK (kind IN ('stock', 'home')),
     shopping_id INTEGER,
+    shopping_list_id INTEGER REFERENCES shopping_lists(id) ON DELETE SET NULL,
     icon        TEXT NOT NULL DEFAULT '',  -- an emoji of its own ("" none: by its kind)
     position    REAL NOT NULL DEFAULT 0,
     created_at  TEXT NOT NULL DEFAULT (datetime('now'))
@@ -332,11 +334,38 @@ CREATE TABLE IF NOT EXISTS products (
     category      TEXT NOT NULL DEFAULT '',
     unit          TEXT NOT NULL DEFAULT '',
     used_up       INTEGER NOT NULL DEFAULT 1,
+    critical      INTEGER NOT NULL DEFAULT 0,  -- ⚡: on the shopping list, it's in Focus too
     url           TEXT,
     image_blob_id INTEGER REFERENCES blobs(id),
     image_mime    TEXT,
     created_at    TEXT NOT NULL DEFAULT (datetime('now')),
     updated_at    TEXT NOT NULL DEFAULT (datetime('now'))
+);
+
+-- Shopping lists (the Shopping page): shared with a group as a whole, as a journal is. On one:
+-- what's low in its inventories (worked out, not kept), and what's been added to it.
+CREATE TABLE IF NOT EXISTS shopping_lists (
+    id         INTEGER PRIMARY KEY,
+    user_id    INTEGER NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+    group_id   INTEGER REFERENCES user_groups(id) ON DELETE SET NULL,
+    name       TEXT NOT NULL,
+    icon       TEXT NOT NULL DEFAULT '',
+    position   REAL NOT NULL DEFAULT 0,
+    created_at TEXT NOT NULL DEFAULT (datetime('now'))
+);
+
+-- Something added to a shopping list: a one-off (just a name: gum drops), or a product, with
+-- the inventory it goes into once bought. Gone once bought. critical (⚡): in Focus too.
+CREATE TABLE IF NOT EXISTS shopping_entries (
+    id           INTEGER PRIMARY KEY,
+    list_id      INTEGER NOT NULL REFERENCES shopping_lists(id) ON DELETE CASCADE,
+    user_id      INTEGER NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+    name         TEXT NOT NULL DEFAULT '',
+    product_id   INTEGER REFERENCES products(id) ON DELETE CASCADE,
+    inventory_id INTEGER REFERENCES inventories(id) ON DELETE SET NULL,
+    quantity     REAL,
+    critical     INTEGER NOT NULL DEFAULT 0,
+    created_at   TEXT NOT NULL DEFAULT (datetime('now'))
 );
 
 -- Barcodes (UPC, EAN, …) of products: a product can have several (sizes, packaging); a code
@@ -751,6 +780,13 @@ def migrate(conn):
         cols = {r["name"] for r in conn.execute(f"PRAGMA table_info({table})")}
         if cols and "icon" not in cols:
             conn.execute(f"ALTER TABLE {table} ADD COLUMN icon TEXT NOT NULL DEFAULT ''")
+    # The Shopping page: a product can be critical (⚡); an inventory says which list it's on.
+    product_cols = {r["name"] for r in conn.execute("PRAGMA table_info(products)")}
+    if product_cols and "critical" not in product_cols:
+        conn.execute("ALTER TABLE products ADD COLUMN critical INTEGER NOT NULL DEFAULT 0")
+    inv_cols = {r["name"] for r in conn.execute("PRAGMA table_info(inventories)")}
+    if inv_cols and "shopping_list_id" not in inv_cols:
+        conn.execute("ALTER TABLE inventories ADD COLUMN shopping_list_id INTEGER REFERENCES shopping_lists(id) ON DELETE SET NULL")
     if not legacy and "step" not in {r["name"] for r in conn.execute("PRAGMA table_info(project_data)")}:
         # Subprojects take a place among their parent's tasks (after them, to begin with).
         conn.execute("ALTER TABLE project_data ADD COLUMN step REAL")
@@ -1014,6 +1050,46 @@ def unify_states(conn):
     conn.commit()
 
 
+def first_shopping_list(conn, user_id, group_id=None):
+    """A user's first shopping list, made ("Shopping") if they have none. Not committed."""
+    row = conn.execute("SELECT id FROM shopping_lists WHERE user_id = ? ORDER BY position, id LIMIT 1", (user_id,)).fetchone()
+    if row:
+        return row[0]
+    return conn.execute("INSERT INTO shopping_lists (user_id, group_id, name, position) VALUES (?, ?, 'Shopping', 1)",
+                        (user_id, group_id)).lastrowid
+
+
+def retire_buy_tasks(conn):
+    """Once (PRAGMA user_version 5): the Shopping page took over from each inventory's "Shopping:
+    …" project and its "Buy …" tasks. Those tasks go to the trash (what's low shows on the
+    Shopping page by itself); anything else still to do in such a project becomes a one-off on
+    its maker's shopping list (shared as the inventory was); then the project goes too."""
+    if conn.execute("PRAGMA user_version").fetchone()[0] >= 5:
+        return
+    now = conn.execute("SELECT datetime('now')").fetchone()[0]
+    buy = {r[0] for r in conn.execute("SELECT buy_task_id FROM item_data WHERE buy_task_id IS NOT NULL")}
+    for inv in conn.execute("SELECT * FROM inventories").fetchall():
+        list_id = None
+        if inv["shopping_id"]:
+            for t in conn.execute(
+                    "SELECT d.id, d.title, d.user_id FROM task_data t JOIN documents d ON d.id = t.id "
+                    "WHERE t.project_id = ? AND t.completed_at IS NULL AND d.deleted_at IS NULL", (inv["shopping_id"],)).fetchall():
+                if t["id"] not in buy and t["title"].strip():
+                    list_id = list_id or first_shopping_list(conn, inv["user_id"], inv["group_id"])
+                    conn.execute("INSERT INTO shopping_entries (list_id, user_id, name) VALUES (?, ?, ?)",
+                                 (list_id, t["user_id"], t["title"].strip()[:200]))
+                conn.execute("UPDATE documents SET deleted_at = ? WHERE id = ?", (now, t["id"]))
+            conn.execute("UPDATE documents SET deleted_at = ? WHERE id = ? AND deleted_at IS NULL", (now, inv["shopping_id"]))
+        conn.execute("UPDATE inventories SET shopping_id = NULL, shopping_list_id = COALESCE(shopping_list_id, ?) WHERE id = ?",
+                     (list_id, inv["id"]))
+    for task in buy:
+        conn.execute("UPDATE documents SET deleted_at = ? WHERE id = ? AND deleted_at IS NULL AND id IN "
+                     "(SELECT id FROM task_data WHERE completed_at IS NULL)", (now, task))
+    conn.execute("UPDATE item_data SET buy_task_id = NULL")
+    conn.execute("PRAGMA user_version = 5")
+    conn.commit()
+
+
 def allow_items(conn):
     """Once: documents could only be tasks, projects and notes (a CHECK, which SQLite can't
     change in place), so the table is made again allowing items, and everything copied over.
@@ -1108,5 +1184,6 @@ def init_db(path):
     format_text(conn)
     untangle_trash(conn)
     unify_states(conn)
+    retire_buy_tasks(conn)
     conn.commit()
     conn.close()

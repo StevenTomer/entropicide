@@ -34,6 +34,7 @@
       <li><a href="#deps">Blocked by and Related to</a></li>
       <li><a href="#review">Weekly review</a></li>
       <li><a href="#inventory">Inventory</a></li>
+      <li><a href="#shopping">Shopping</a></li>
       <li><a href="#timeline">Timelines</a></li>
       <li><a href="#templates">Templates and recurring projects</a></li>
       <li><a href="#areas">Areas</a></li>
@@ -531,9 +532,8 @@
       <li><strong>Used up or kept:</strong> things used up are counted down, and bought again when they run low. Things kept
         have a place, and can be lent; only they have receipts and manuals.</li>
       <li><strong>Running low:</strong> give a consumable thing a <em>Keep at least</em> (and, if you like, how many to <em>buy back up
-        to</em>). Below it, “Buy tomato soup (6 cans)” goes in the inventory's shopping project (shared as the inventory is), and
-        Inventory in the sidebar counts what's low. Ticking the task off asks how many you got and counts them in; counting enough in
-        any other way ticks it off by itself.</li>
+        to</em>). Below it, it's on the <a href="#shopping">Shopping</a> page by itself, and Inventory in the sidebar counts what's
+        low. Counting enough in (there, or any other way) takes it off.</li>
       <li><strong>Places</strong> are a tree, as deep as you like: Storage room › Shelf unit 1 › Shelf 1, or Master bedroom › Closet ›
         Dresser › Drawer 6. In <em>Places…</em>, add the rooms, then <em>+ Inside</em> on each for what's in it (and <em>Move into…</em>
         to rearrange); an item's <em>New place…</em> asks what it's inside.
@@ -549,8 +549,29 @@
       <li><strong>Lending:</strong> a kept thing's <em>Lend it…</em> says who has it; “Get the ladder back from Bob” goes in Waiting.
         <em>It's back</em> (or ticking that task off) ends it.</li>
       <li>Things have tags, and go to the Trash like anything else; a product's picture, name, barcodes and unit are changed with
-        <em>Edit product</em> in a thing's details, or in <em>Products</em>. Search finds things by name, barcode, tag, place, or who
-        has them.</li>
+        <em>Edit product</em> in a thing's details, or in <em>Products</em>.
+        There, <em>View</em> beside a barcode shows it large, to scan from the screen; tapping the picture shows it larger; and
+        the G, W and a buttons beside <em>Its page at a shop</em> look the product up on Google, Walmart and Amazon. Search finds things by name, barcode, tag, place, or who
+        has them, word by word in any order, and a word finds its plural too (“pretzels” finds Pretzel).</li>
+    </ul>
+  </section>
+
+  <section id="shopping">
+    <h2>Shopping</h2>
+    <p><strong>Shopping</strong> in the sidebar is your shopping list. On it:</p>
+    <ul>
+      <li><strong>What's running low</strong> in your inventories (below its <em>Keep at least</em>), by itself, saying how many to
+        get.</li>
+      <li><strong>Anything you add:</strong> type it in the box at the top. “Gum drops” is a one-off: it's on the list until you get
+        it. Type a product's name and tap it, and it goes on the list as that product, with the inventory it goes into once bought;
+        <em>“…” is a new product</em> adds it to your products first. A number first says how many: “2 milk”.</li>
+      <li><strong>⚡ Critical:</strong> tap ⚡ on anything to make it critical (for a product, that's the product itself, in its page
+        too). Critical things are listed first, are in Focus as well, and turn Shopping in the sidebar red.</li>
+      <li><strong>Got it:</strong> tick it. What's low, or a product, asks how many you got and counts them into its inventory; a
+        one-off just goes (with Undo). ✕ takes something you added off the list.</li>
+      <li><strong>More than one list</strong> (a store each, say): <em>+ New list</em>. An inventory chooses which list its low things
+        go on (beside its name, on the Inventory page). A list can be shared with a group, like a journal: everyone in it sees it,
+        adds to it and ticks things off.</li>
     </ul>
   </section>
 

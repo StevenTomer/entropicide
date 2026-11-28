@@ -60,7 +60,10 @@ In brief:
     Serper with a key or pasted or shared as a link. ALL CAPS names are tidied.
   - **Add to inventory / Use:** scan (camera, or a USB/Bluetooth scanner) or type a name, set the
     count, done.
-  - **Running low:** a minimum puts “Buy …” on the inventory's shopping list.
+  - **Running low:** below its minimum, a thing is on the Shopping page by itself.
+- **Shopping:** a shopping list (shareable, one or several) with what's low in your inventories,
+  one-offs and products you add; ⚡ critical things are in Focus too and turn Shopping red; ticking
+  one off counts it into its inventory.
   - **Places and lending:** nested places with printable QR labels; lending, with a Waiting task
     to get it back; receipts and manuals for things kept.
 - **Groups and sharing:** people with accounts on the same server, in groups (a family, a club),

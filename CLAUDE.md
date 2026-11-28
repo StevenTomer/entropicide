@@ -93,7 +93,7 @@ venv/bin/python manage.py create-user me --admin      # uses ./data/entropicide.
   `share_container`), `locations` (nested), `item_codes` (barcodes, unique per inventory), and items
   as a fourth document kind (`items` view, `item_data`; `db.allow_items` rebuilt `documents` once
   to allow the kind). `POST /api/items/count` is the one counting call (scan, typing, − / +);
-  `restock_check` keeps one "Buy …" task per low item in the inventory's shopping project; `lend`
+  what's low shows on the Shopping page (worked out in the browser, static/shopping.js); `lend`
   keeps a Waiting task. Barcode reading: the browser's `BarcodeDetector`, else
   `static/vendor/barcode` (its wasm served from here); labels: `static/vendor/qrcode`.
 - **Groups and sharing:** `user_groups`, `group_members` (role owner/editor/viewer) and
@@ -110,7 +110,7 @@ venv/bin/python manage.py create-user me --admin      # uses ./data/entropicide.
 - **Inventory: products vs items.** A product (`products`, `product_codes`; one catalog per user)
   is what a thing is; an item (document kind `item`) is a product in one inventory, at most one
   per inventory. The item's name, brand, unit, used_up and url are *copies* of its product's, kept
-  in step by `sync_product`, so search, the trash and "Buy …" tasks work from the item alone.
+  in step by `sync_product`, so search and the trash work from the item alone.
   Barcode lookups (`look_up`) use Open Food Facts, UPCitemdb, and Walmart product pages, found
   through Serper with the user's key, or a pasted link. Walmart's search page refuses programs;
   don't try to get past that. A lookup's picture is fetched only by a server-side token
@@ -129,6 +129,13 @@ venv/bin/python manage.py create-user me --admin      # uses ./data/entropicide.
   file deploy/install.sh writes) shows in Settings → Troubleshooting. **Icons and shortcuts:** `icon` (an emoji, or `svg:<version>` for an uploaded SVG kept in
   `svg_icons` and drawn by app.js `ownIcon`) on `project_data`, `journals`, `inventories`;
   the toolbar's shortcuts are `settings.shortcuts` ("project:<id>" …), app.js `shortcutTarget`.
+- **Shopping** (`static/shopping.js`): `shopping_lists` (shared as journals are; `CONTAINS` has
+  None for them, as their entries aren't documents) and `shopping_entries` (a one-off, or a product
+  with the inventory it goes into). What's low isn't stored: the browser works it out from
+  `items` (`isLow`), on each inventory's `shopping_list` (its own, else its maker's first).
+  ⚡ is `products.critical` or an entry's `critical`; critical things are in Focus
+  (`shoppingFocusHtml`). Each user gets a first list ("Shopping") when /api/data is first read.
+  `PRAGMA user_version` 5 retired the old "Shopping: …" projects and "Buy …" tasks.
 - Attachments are blobs in the database (deduplicated by sha256), so the DB file is the
   whole backup. Each is on one document; a picture placed in a text is `<img data-file="id">`,
   and the browser adds the `src` (`showBody`).

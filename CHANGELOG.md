@@ -5,6 +5,17 @@ Settings → Troubleshooting.
 
 ## Unreleased
 
+- **Shopping, a page of its own:** what's running low in your inventories is on it by itself, and
+  you can add anything else: a one-off (gum drops) or a product (which goes into its inventory
+  once bought). Mark anything ⚡ critical: it's listed first, shows in Focus too, and turns
+  Shopping in the sidebar red. Lists can be shared with a group, and you can keep more than one.
+  The old “Shopping: …” projects and their “Buy …” tasks are gone (they're in the Trash).
+- **A product's barcode, to scan:** *View* beside each barcode on a product's page shows it large,
+  as a barcode that can be scanned. Tapping a product's picture shows it larger too.
+- **Look it up at a shop:** beside a product's *Its page at a shop*, buttons search Google, Walmart and
+  Amazon for it.
+- **Inventory search finds plurals:** "pretzels" finds Pretzel (and "berries" Blueberry, "boxes"
+  Box), and the words can come in any order.
 - A task with a checklist shows the whole checklist in lists, not just its first lines.
 - **Which version:** Settings → Troubleshooting says which version of Entropicide is running (its
   commit and date).

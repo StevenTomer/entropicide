@@ -1,0 +1,311 @@
+"use strict";
+
+// ---- shopping --------------------------------------------------------------------
+// The Shopping page: a shopping list (shared with a group as a whole, as a journal is), with
+// what's running low in its inventories (worked out here from S.data.items: below its Keep at
+// least) and what's been added to it (S.data.shopping_entries): a one-off ("gum drops"), or a
+// product, with the inventory it goes into once bought. ⚡ Critical (a product's, or a
+// one-off's) puts it in Focus too, and turns Shopping in the sidebar red. Ticking one off: what's
+// low, or a product, asks how many came and counts them in; a one-off just goes.
+// Loads after inventory.js and uses its globals (and app.js's).
+
+const SH = {
+  list: Number(load("shoppingList", "")) || null,
+};
+
+// (Set by the page's + New product…: what to do with it once Add a product has saved it.)
+let shoppingAfterProduct = null;
+
+const shoppingLists = () => S.data.shopping_lists || [];
+const shoppingListById = (id) => shoppingLists().find((l) => l.id === id);
+const currentShoppingList = () => shoppingListById(SH.list) || shoppingLists().find((l) => l.user_id === S.data.user.id) || shoppingLists()[0] || null;
+
+// The list an inventory's low things show on: its own, if it's one this person sees, else
+// their first.
+function shoppingListFor(inv) {
+  if (shoppingListById(inv.shopping_list)) return inv.shopping_list;
+  return (shoppingLists().find((l) => l.user_id === S.data.user.id) || shoppingLists()[0])?.id ?? null;
+}
+
+// What's on a list (or, list null, every list): { key, kind: low|entry, name, … } rows.
+function shoppingRows(listId = null) {
+  const rows = [];
+  for (const it of (S.data.items || []).filter(isLow)) {
+    const inv = inventoryById(it.inventory_id);
+    if (!inv || (listId !== null && shoppingListFor(inv) !== listId)) continue;
+    const p = it.product_id && productById(it.product_id);
+    const need = Math.max((it.restock_to ?? it.keep_at_least) - it.quantity, 1);
+    rows.push({ key: `low:${it.id}`, kind: "low", item: it, name: it.name, brand: it.brand, unit: it.unit,
+      category: it.category, image: pictureOf(it), critical: !!p?.critical, need, inv });
+  }
+  for (const e of S.data.shopping_entries || []) {
+    if (listId !== null && e.list_id !== listId) continue;
+    const p = e.product;
+    rows.push({ key: `entry:${e.id}`, kind: "entry", entry: e, name: p ? p.name : e.name, brand: p?.brand || "",
+      unit: p?.unit || "", category: p?.category || "", image: p?.image || "", critical: !!(e.critical || p?.critical),
+      need: e.quantity, inv: e.inventory_id && inventoryById(e.inventory_id) });
+  }
+  return rows;
+}
+
+const shoppingCount = () => shoppingRows().length;
+const shoppingCritical = () => shoppingRows().filter((r) => r.critical);
+
+function shoppingRow(r) {
+  const unit = shownUnit(r.unit);
+  const meta = [
+    r.brand ? `<span class="iv-brand">${h(r.brand)}</span>` : "",
+    r.kind === "low" ? `<span class="iv-low">Low: ${fmtQty(r.item.quantity)} left, keep ${fmtQty(r.item.keep_at_least)}</span>` : "",
+    r.need ? `<span>Get ${fmtQty(r.need)}${unit ? ` ${h(unit)}` : ""}</span>` : "",
+    r.inv ? `<span>for ${h(r.inv.name)}</span>` : r.kind === "entry" && !r.entry.product_id ? '<span class="muted">one-off</span>' : "",
+  ].filter(Boolean).join("");
+  return `<div class="sh-row${r.critical ? " critical" : ""}" data-sh="${r.key}">
+    <input type="checkbox" class="sh-tick" aria-label="Got it: ${h(r.name)}" title="Got it">
+    ${r.image ? `<img class="iv-thumb" src="${h(r.image)}" alt="" loading="lazy">` : '<span class="iv-thumb"></span>'}
+    <div class="row-body"><span class="sh-name">${h(r.name)}</span>${meta ? `<div class="meta">${meta}</div>` : ""}</div>
+    <button type="button" class="sh-crit${r.critical ? " on" : ""}" title="${r.critical ? "Critical: in Focus too (tap: not critical)" : "Make it critical: in Focus too"}"
+      aria-pressed="${r.critical}" aria-label="Critical">⚡</button>
+    ${r.kind === "entry" ? '<button type="button" class="icon sh-del" title="Take it off the list" aria-label="Take it off the list">✕</button>' : ""}
+  </div>`;
+}
+
+function shoppingShareField(l) {
+  if (!myGroups().length && !l.group_id) return "";
+  if (l.user_id !== S.data.user.id) {
+    return `<span class="muted small">👥 ${h(groupById(l.group_id)?.name || "Shared")} · ${h(personName(l.user_id))}'s</span>`;
+  }
+  return `<select class="sh-share" aria-label="Shared with" title="Who else sees it, and changes it">${options(
+    [["", "Only me"], ...myGroups().filter((g) => g.role !== "viewer" || g.id === l.group_id).map((g) => [g.id, `👥 ${g.name}`])], l.group_id ?? "")}</select>`;
+}
+
+function renderShopping(el) {
+  const l = currentShoppingList();
+  if (!l) { el.innerHTML = '<p class="empty">Loading…</p>'; return; }
+  SH.list = l.id;
+  const mine = l.user_id === S.data.user.id;
+  const rows = shoppingRows(l.id);
+  const typed = SH.typed || "";
+  let html = `<div class="notes-bar">
+    <div class="cat-chips" role="group" aria-label="Shopping list">
+      ${shoppingLists().map((x) => `<button type="button" class="cat-chip${x.id === l.id ? " on" : ""}" data-shopping-list="${x.id}">${x.icon ? ownIcon(x.icon, "shopping_lists", x.id) : "🛒"} ${h(x.name)}</button>`).join("")}
+      <button type="button" class="link sh-new-list">+ New list</button>
+    </div>
+    <div class="notes-opts">
+      ${shoppingShareField(l)}
+      <button type="button" class="link sh-icon" title="An icon of its own">${l.icon ? `${ownIcon(l.icon, "shopping_lists", l.id)} Icon` : "Icon…"}</button>
+      ${shortcutButton(`shopping:${l.id}`)}
+      <button type="button" class="link sh-rename">Rename</button>
+      ${mine && shoppingLists().filter((x) => x.user_id === S.data.user.id).length > 1 ? '<button type="button" class="link danger sh-delete">Delete</button>' : ""}
+    </div>
+  </div>
+  <form class="sh-add" autocomplete="off">
+    <input class="sh-add-text" value="${h(typed)}" placeholder="Add something to buy (gum drops, 2 milk), or find a product" aria-label="Something to buy" enterkeyhint="done">
+    <button>Add</button>
+  </form>
+  <div class="sh-matches">${shoppingMatchesHtml(typed)}</div>`;
+  if (!rows.length) {
+    html += `<p class="empty">Nothing to buy. Things running low in an inventory (below their <em>Keep at least</em>) show here
+      by themselves; add anything else above.</p>`;
+  } else {
+    // ⚡ Critical first, then by category (one-offs under Other), A–Z within each.
+    const groups = new Map();
+    for (const r of rows.sort((a, b) => natural(a.name, b.name))) {
+      const k = r.critical ? "⚡ Critical" : r.category || "Other";
+      if (!groups.has(k)) groups.set(k, []);
+      groups.get(k).push(r);
+    }
+    const keys = [...groups.keys()].sort((a, b) => (b === "⚡ Critical") - (a === "⚡ Critical") || (a === "Other") - (b === "Other") || natural(a, b));
+    for (const k of keys) html += `<h2 class="group${k === "⚡ Critical" ? " sh-critical-head" : ""}">${h(k)}</h2>` + groups.get(k).map(shoppingRow).join("");
+  }
+  el.innerHTML = html;
+}
+
+// Products matching what's typed in the add box, to put on the list as themselves.
+function shoppingMatchesHtml(typed) {
+  const text = parseShoppingText(typed).name;
+  if (!text) return "";
+  const found = productsFor({ id: 0 }, text).slice(0, 6);
+  return found.map((p) => `<button type="button" class="sh-match" data-product="${p.id}">
+      ${p.image ? `<img src="${h(p.image)}" alt="">` : "<span></span>"}${h(fullName(p))}</button>`).join("") +
+    `<button type="button" class="link sh-new-product">+ “${h(text)}” is a new product…</button>`;
+}
+
+// "2 milk": how many, and what.
+function parseShoppingText(text) {
+  const m = String(text || "").trim().match(/^(\d+(?:[.,]\d+)?)\s*x?\s+(.+)$/i);
+  return m ? { quantity: Number(m[1].replace(",", ".")), name: m[2].trim() } : { quantity: null, name: String(text || "").trim() };
+}
+
+// Which inventory a product goes into once bought: where it is already, else the one last
+// chosen, else the first.
+function inventoryForProduct(p) {
+  const here = (S.data.items || []).find((i) => i.product_id === p.id);
+  if (here) return here.inventory_id;
+  const last = Number(load("shoppingInventory", ""));
+  return inventoryById(last) ? last : (S.data.inventories || [])[0]?.id ?? null;
+}
+
+async function addToShopping(fields) {
+  const l = currentShoppingList();
+  const e = await api("POST", "/shopping", { list_id: l.id, ...fields });
+  if (!e) return null;
+  S.data.shopping_entries.push(e);
+  SH.typed = "";
+  render();
+  $(".sh-add-text")?.focus();
+  return e;
+}
+
+async function addProductToShopping(p, quantity = null) {
+  const inv = inventoryForProduct(p);
+  if (!inv) return toast("Start an inventory first (Inventory), for it to go into once bought.");
+  if (shoppingRows(currentShoppingList().id).some((r) => (r.kind === "entry" && r.entry.product_id === p.id) || (r.kind === "low" && r.item.product_id === p.id))) {
+    return toast(`${p.name} is on the list already.`);
+  }
+  await addToShopping({ product_id: p.id, inventory_id: inv, quantity });
+  toast(`${p.name}: on the list, for ${inventoryById(inv)?.name || "an inventory"}.`);
+}
+
+function removeEntryLocally(id) {
+  S.data.shopping_entries = S.data.shopping_entries.filter((x) => x.id !== id);
+}
+
+// Got it: counted in (what's low, or a product), or gone (a one-off).
+async function gotShopping(key) {
+  const r = shoppingRows().find((x) => x.key === key);
+  if (!r) return;
+  const unit = shownUnit(r.unit);
+  if (r.kind === "entry" && !r.entry.product_id) {
+    const e = r.entry;
+    await api("DELETE", `/shopping/${e.id}`);
+    removeEntryLocally(e.id);
+    render();
+    return toast(`Got ${e.name}.`, () => addToShopping({ name: e.name, quantity: e.quantity, critical: e.critical }));
+  }
+  const got = prompt(`How many ${unit ? unit + " of " : ""}“${r.name}” did you get?`, fmtQty(r.need || 1));
+  const n = Number(got);
+  if (got === null || !(n > 0)) return render();
+  if (r.kind === "low") {
+    const res = await api("POST", "/items/count", { inventory_id: r.item.inventory_id, item_id: r.item.id, delta: n });
+    if (res?.item) replaceItem(res.item);
+  } else {
+    const e = r.entry, invId = e.inventory_id || inventoryForProduct({ id: e.product_id });
+    if (!invId) return toast("Which inventory does it go into? Start one first (Inventory).");
+    const res = await api("POST", "/items/count", { inventory_id: invId, product_id: e.product_id, delta: n,
+      location_id: Number(load(`inventoryPlace${invId}`, "")) || null });
+    if (!res?.item) return render();
+    await api("DELETE", `/shopping/${e.id}`);
+    removeEntryLocally(e.id);
+    await refresh();
+  }
+  render();
+  toast(`Got ${fmtQty(n)}${unit ? ` ${unit}` : ""}: ${r.name} counted in.`);
+}
+
+// ⚡ on or off: a product's (what's low, or a product on the list), or a one-off's.
+async function toggleCritical(key) {
+  const r = shoppingRows().find((x) => x.key === key);
+  if (!r) return;
+  const productId = r.kind === "low" ? r.item.product_id : r.entry.product_id;
+  if (productId) {
+    const p = await api("PATCH", `/products/${productId}`, { critical: !r.critical });
+    if (!p) return;
+    replaceProduct(p);
+    for (const e of S.data.shopping_entries) if (e.product_id === productId && e.product) e.product.critical = p.critical;
+    if (r.entry?.critical && !p.critical) await api("PATCH", `/shopping/${r.entry.id}`, { critical: false }).then((x) => x && Object.assign(r.entry, x));
+  } else {
+    const e = await api("PATCH", `/shopping/${r.entry.id}`, { critical: !r.critical });
+    if (e) Object.assign(r.entry, e);
+  }
+  render();
+}
+
+// Focus: what's critical on the shopping lists, to get today.
+function shoppingFocusHtml() {
+  const rows = S.data?.shopping_entries ? shoppingCritical() : [];
+  if (!rows.length) return "";
+  return `<h2 class="group sh-critical-head"><button type="button" class="link sh-go" title="The shopping list">🛒 Shopping ⚡</button></h2>` +
+    rows.sort((a, b) => natural(a.name, b.name)).map(shoppingRow).join("");
+}
+
+// ---- the page's events (and the rows on Focus) ----
+
+function bindShopping() {
+  const list = $("#list");
+  list.addEventListener("click", async (e) => {
+    const row = e.target.closest(".sh-row");
+    if (row && e.target.matches(".sh-tick")) { e.preventDefault(); return gotShopping(row.dataset.sh); }
+    const b = e.target.closest("button");
+    if (!b) return;
+    if (b.classList.contains("sh-go")) return setView("shopping");
+    if (row && b.classList.contains("sh-crit")) return toggleCritical(row.dataset.sh);
+    if (row && b.classList.contains("sh-del")) {
+      const id = Number(row.dataset.sh.slice(6)), e2 = S.data.shopping_entries.find((x) => x.id === id);
+      await api("DELETE", `/shopping/${id}`);
+      removeEntryLocally(id);
+      render();
+      return toast(`${e2?.product?.name || e2?.name || "It"}: off the list.`, () => addToShopping(
+        e2.product_id ? { product_id: e2.product_id, inventory_id: e2.inventory_id, quantity: e2.quantity, critical: e2.critical }
+          : { name: e2.name, quantity: e2.quantity, critical: e2.critical }));
+    }
+    if (S.view !== "shopping") return;
+    if (b.dataset.shoppingList) { SH.list = Number(b.dataset.shoppingList); save("shoppingList", b.dataset.shoppingList); return render(); }
+    const l = currentShoppingList();
+    if (b.classList.contains("sh-match")) {
+      const { quantity } = parseShoppingText($(".sh-add-text").value);
+      return addProductToShopping(productById(Number(b.dataset.product)), quantity);
+    }
+    if (b.classList.contains("sh-new-product")) {
+      const { quantity, name } = parseShoppingText($(".sh-add-text").value);
+      shoppingAfterProduct = (p) => addProductToShopping(p, quantity);
+      return openProductWizard({ name, noCode: false });
+    }
+    if (b.classList.contains("sh-new-list")) {
+      const name = prompt("Name the new list (e.g. Costco, Hardware store)")?.trim();
+      if (!name) return;
+      const x = await api("POST", "/shopping-lists", { name });
+      if (!x) return;
+      S.data.shopping_lists.push(x);
+      SH.list = x.id;
+      save("shoppingList", String(x.id));
+      return render();
+    }
+    if (b.classList.contains("sh-icon")) return chooseIcon("shopping_lists", l, "shopping-lists");
+    if (b.classList.contains("sh-rename")) {
+      const name = prompt("Rename the list", l.name)?.trim();
+      if (name) { Object.assign(l, await api("PATCH", `/shopping-lists/${l.id}`, { name })); render(); }
+      return;
+    }
+    if (b.classList.contains("sh-delete")) {
+      const n = S.data.shopping_entries.filter((x) => x.list_id === l.id).length;
+      if (!confirm(`Delete the list “${l.name}”${n ? `, and the ${n} thing${n > 1 ? "s" : ""} added to it` : ""}? (What's low in an inventory moves to another list.)`)) return;
+      await api("DELETE", `/shopping-lists/${l.id}`);
+      SH.list = null;
+      return refresh();
+    }
+  });
+  list.addEventListener("input", (e) => {
+    if (!e.target.matches(".sh-add-text")) return;
+    SH.typed = e.target.value;
+    $(".sh-matches").innerHTML = shoppingMatchesHtml(SH.typed);
+  });
+  list.addEventListener("submit", async (e) => {
+    if (!e.target.matches(".sh-add")) return;
+    e.preventDefault();
+    const { quantity, name } = parseShoppingText($(".sh-add-text", e.target).value);
+    if (!name) return;
+    // (Exactly a product's name: that product. Otherwise a one-off.)
+    const exact = (S.data.products || []).filter((p) => p.name.toLowerCase() === name.toLowerCase() || fullName(p).toLowerCase() === name.toLowerCase());
+    if (exact.length === 1) return addProductToShopping(exact[0], quantity);
+    await addToShopping({ name, quantity });
+  });
+  list.addEventListener("change", async (e) => {
+    if (S.view !== "shopping" || !e.target.matches(".sh-share")) return;
+    const l = currentShoppingList();
+    if (await api("PATCH", `/shopping-lists/${l.id}`, { group_id: e.target.value ? Number(e.target.value) : null })) {
+      await refresh();
+      toast(e.target.value ? "Shared: everyone in the group sees it, and can add to it and tick things off." : "It's yours alone again.");
+    } else render();
+  });
+}
+document.addEventListener("DOMContentLoaded", bindShopping);

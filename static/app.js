@@ -847,10 +847,7 @@ function groupedByProject(list) {
     tasks.get(p.id).push(t);
   }
   if (shown && !S.search && !S.tagFilter.size) {
-    // (An inventory's shopping list only when there's something to buy.)
-    const shopping = new Set((S.data.inventories || []).map((i) => i.shopping_id).filter(Boolean));
     for (const p of byPriority(S.data.projects.filter((q) => q.state === S.view && inArea(q.area_id)))) {
-      if (shopping.has(p.id) && !S.data.tasks.some((t) => t.project_id === p.id)) continue;
       if (!tasks.has(p.id)) { tasks.set(p.id, []); order.push(p); }
     }
   }
@@ -1091,7 +1088,7 @@ function setAreas(ids) {
 
 function navItem(view, label, count, extraClass = "") {
   const active = S.view === view ? " active" : "";
-  return `<a href="#" class="nav-item${active} ${extraClass}" data-view="${h(view)}"${["recurring", "all", "calendar", "links", "notes", "journal", "timeline", "review", "shared", "inventory"].includes(view) ? "" : ` data-drop="${h(view)}"`}>
+  return `<a href="#" class="nav-item${active} ${extraClass}" data-view="${h(view)}"${["recurring", "all", "calendar", "links", "notes", "journal", "timeline", "review", "shared", "inventory", "shopping"].includes(view) ? "" : ` data-drop="${h(view)}"`}>
     <span class="nav-label">${label}</span>${count ? `<span class="count">${count}</span>` : ""}</a>`;
 }
 
@@ -1120,6 +1117,7 @@ function renderNav() {
     navItem("notes", "Notes", 0) +
     navItem("journal", "Journal", 0) +
     navItem("inventory", "Inventory", (S.data.items || []).filter(isLow).length) +
+    navItem("shopping", "Shopping", shoppingCount(), shoppingCritical().length ? "critical" : "") +
     navItem("links", "Links", 0) +
     navItem("logbook", "Logbook", 0) +
     navItem("trash", "Trash", 0);
@@ -1150,6 +1148,7 @@ function viewTitle() {
   if (S.view === "review") return "Weekly review";
   if (S.view === "shared") return "Shared";
   if (S.view === "inventory") return currentInventory()?.name || "Inventory";
+  if (S.view === "shopping") return (S.data.shopping_lists || []).length > 1 ? currentShoppingList()?.name || "Shopping" : "Shopping";
   if (S.view.startsWith("timeline:")) {
     const [, kind, id] = S.view.split(":");
     return `${(kind === "project" ? projectById(Number(id))?.name : journalById(Number(id))?.name) ?? ""} · timeline`;
@@ -1341,7 +1340,7 @@ function renderList() {
   document.title = viewTitle() + " · Entropicide";
   const el = $("#list");
   const readOnly = S.view === "logbook" || S.view === "trash";
-  $("#quick-add").hidden = readOnly || ["projects", "links", "notes", "journal", "timeline", "review", "shared", "inventory"].includes(S.view) || S.view.startsWith("timeline:");
+  $("#quick-add").hidden = readOnly || ["projects", "links", "notes", "journal", "timeline", "review", "shared", "inventory", "shopping"].includes(S.view) || S.view.startsWith("timeline:");
   if (S.view === "notes" || S.view === "journal") {
     $("#main").append($("#detail"));  // (as for links)
     renderNotes(el);
@@ -1352,6 +1351,13 @@ function renderList() {
     $("#main").append($("#detail"));  // (as for notes)
     $("#tag-bar").innerHTML = "";
     renderInventory(el);
+    renderSelectBar();
+    return;
+  }
+  if (S.view === "shopping") {
+    $("#main").append($("#detail"));  // (as for notes)
+    $("#tag-bar").innerHTML = "";
+    renderShopping(el);
     renderSelectBar();
     return;
   }
@@ -1437,7 +1443,7 @@ function renderList() {
     html += calendarAgenda(list);
   } else if (S.view === "focus") {
     // (Today and Tomorrow always, for the weather, even with no events.)
-    html += focusCalendar() + (list.length ? '<h2 class="group">Tasks</h2>' : "");
+    html += focusCalendar() + shoppingFocusHtml() + (list.length ? '<h2 class="group">Tasks</h2>' : "");
     html += list.map((t) => taskRow(t, { showState })).join("");
   } else if (S.view === "logbook") {
     // Newest first, under a heading per day completed.
@@ -1623,6 +1629,10 @@ function shortcutTarget(key) {
     const j = S.data.journals.find((x) => x.id === id);
     return j && { name: j.name, icon: j.icon || "📓", path: "journals", id, go: () => { NV.journal = id; save("journal", id); setView("journal"); } };
   }
+  if (kind === "shopping") {
+    const l = (S.data.shopping_lists || []).find((x) => x.id === id);
+    return l && { name: l.name, icon: l.icon || "🛒", path: "shopping_lists", id, go: () => { SH.list = id; save("shoppingList", String(id)); setView("shopping"); } };
+  }
   const inv = (S.data.inventories || []).find((x) => x.id === id);
   return inv && { name: inv.name, icon: inv.icon || (inv.kind === "home" ? "🏠" : "🥫"), path: "inventories", id,
     go: () => { IV.inv = id; IV.place = null; save("inventory", String(id)); setView("inventory"); } };
@@ -1643,11 +1653,12 @@ async function toggleShortcut(key) {
 const shortcutButton = (key) => `<button type="button" class="link toggle-shortcut" data-shortcut="${key}"
   title="${hasShortcut(key) ? "Take it off the toolbar" : "A button at the top that goes straight to it"}">${hasShortcut(key) ? "★ On the toolbar" : "☆ Add to the toolbar"}</button>`;
 
-// An icon chosen for a project, journal or inventory (kind: its API path).
-async function chooseIcon(kind, x) {
+// An icon chosen for a project, journal, inventory or shopping list (kind: its table; path: its
+// API path, if that's spelled differently).
+async function chooseIcon(kind, x, path = kind) {
   const icon = await pickIcon(x.icon || "", `An icon for “${x.name}”`);
   if (icon === undefined) return;
-  Object.assign(x, typeof icon === "object" ? await api("PUT", `/icons/${kind}/${x.id}`, icon) : await api("PATCH", `/${kind}/${x.id}`, { icon }));
+  Object.assign(x, typeof icon === "object" ? await api("PUT", `/icons/${kind}/${x.id}`, icon) : await api("PATCH", `/${path}/${x.id}`, { icon }));
   render();
 }
 
@@ -2654,7 +2665,6 @@ function select(kind, id) {
 }
 
 async function completeTask(id, done) {
-  if (done) await boughtFor(id);  // (a "Buy …" task from an inventory: how many came)
   await patchTask(id, { completed: done });
   if (done) toast("Completed.", () => patchTask(id, { completed: false }));
 }

@@ -111,7 +111,7 @@ function renderInventory(el) {
   if (!inv) {
     el.innerHTML = `<p class="empty">An inventory keeps track of what you have and where it is.<br><br>
       <b>Food storage</b> (a pantry, a store room): things used up and bought again. Count them in and out by
-      scanning their barcodes, and when one runs low, “Buy …” goes on a shopping list.<br>
+      scanning their barcodes, and when one runs low, it goes on the shopping list.<br>
       <b>Home</b>: things you keep, and where they are (and who you lent them to).<br><br>
       <button type="button" class="primary iv-start" data-kind="stock">Start food storage</button>
       <button type="button" class="iv-start" data-kind="home">Start a home inventory</button></p>`;
@@ -131,6 +131,8 @@ function renderInventory(el) {
       ${inventoryShareField(inv)}
       <button type="button" class="link iv-places">Places…</button>
       <button type="button" class="link iv-labels" title="QR labels for the places: scanning one shows what's there">Labels</button>
+      ${(S.data.shopping_lists || []).length > 1 ? `<select class="iv-shoplist" aria-label="Shopping list" title="The shopping list its low things go on">${options(
+        S.data.shopping_lists.map((l) => [l.id, `🛒 ${l.name}`]), shoppingListFor(inv) ?? "")}</select>` : ""}
       <button type="button" class="link iv-icon" title="An icon of its own">${inv.icon ? `${ownIcon(inv.icon, "inventories", inv.id)} Icon` : "Icon…"}</button>
       ${shortcutButton(`inventory:${inv.id}`)}
       <button type="button" class="link iv-rename">Rename</button>
@@ -202,15 +204,42 @@ function selectBar(shown) {
       <button type="button" class="iv-sel-done">Done</button></span></div>`;
 }
 
+// ---- finding things by name ----
+// Searching matches word by word (each word anywhere, in any order), and a word and its plural
+// alike: "pretzels" finds Pretzel, "boxes" Box, "berries" Blueberry. Both the words searched for
+// and the text searched are brought to their singular, without accents or case.
+
+function singular(word) {
+  if (word.length > 4 && word.endsWith("ies")) return word.slice(0, -3) + "y";              // berries
+  if (word.length > 4 && /(ches|shes|sses|xes|zes)$/.test(word)) return word.slice(0, -2);  // boxes, dishes
+  if (word.length > 3 && word.endsWith("s") && !/(ss|us|is)$/.test(word)) return word.slice(0, -1);  // pretzels
+  return word;
+}
+
+function plainWords(text) {
+  return String(text || "").normalize("NFD").replace(/[\u0300-\u036f]/g, "").toLowerCase()
+    .split(/[^\p{L}\p{N}]+/u).filter(Boolean).map(singular);
+}
+
+// A test for searched words: (texts) => whether every word is in one of them, or null for none.
+function wordsTest(query) {
+  const words = plainWords(query);
+  if (!words.length) return null;
+  return (texts) => {
+    const hay = texts.map((t) => plainWords(t).join(" ")).join(" ");
+    // ("tomatoes" is "tomatoe", so a word ending in e also matches without it: Tomato.)
+    return words.every((w) => hay.includes(w) || (w.length > 4 && w.endsWith("e") && hay.includes(w.slice(0, -1))));
+  };
+}
+
 // What the page shows: the filter, a place (and what's in it), and the search box.
 function shownItems(inv, items) {
-  const q = S.search.trim().toLowerCase();
+  const q = wordsTest(S.search);
   const inPlace = IV.place && new Set([IV.place, ...(S.data.locations || []).filter((l) => placePath(l.id).startsWith(placePath(IV.place) + " ›")).map((l) => l.id)]);
   return items.filter((it) =>
     (!IV.filter || (IV.filter === "low" ? isLow(it) : IV.filter === "kept" ? !it.used_up : !!it.lent_to)) &&
     (!inPlace || inPlace.has(it.location_id)) &&
-    (!q || [it.name, it.brand, it.category, it.store, ...it.codes, ...it.tags, placePath(it.location_id), it.lent_to || ""]
-      .some((t) => (t || "").toLowerCase().includes(q))));
+    (!q || q([it.name, it.brand, it.category, it.store, ...it.codes, ...it.tags, placePath(it.location_id), it.lent_to || ""])));
 }
 
 function itemRow(it, withPlace) {
@@ -279,9 +308,9 @@ const countSaid = (r) => (r.made ? `${r.item.name}: ${qtyText(r.item)}, new here
 function productsFor(inv, text) {
   const all = S.data.products || [], here = (p) => (itemHere(inv, p.id) ? 0 : 1);
   if (all.some((p) => p.codes.includes(text))) return all.filter((p) => p.codes.includes(text)).sort((a, b) => here(a) - here(b)).slice(0, 1);
-  const words = text.toLowerCase().split(/\s+/).filter(Boolean);
-  if (!words.length) return [];
-  return all.filter((p) => words.every((w) => fullName(p).toLowerCase().includes(w)))
+  const q = wordsTest(text);
+  if (!q) return [];
+  return all.filter((p) => q([fullName(p), p.category]))
     .sort((a, b) => here(a) - here(b) || natural(a.name, b.name)).slice(0, 12);
 }
 
@@ -829,6 +858,7 @@ function openProductWizard(start = null) {
   dlg.onclose = () => {
     const s = PW.state;
     if (s?.saving) return;
+    shoppingAfterProduct = null;  // (closed without saving: nothing to put on the shopping list)
     PW.state = null;
     saveDraft("productDraft", null);
     if (s?.back) openCounter();  // (back to counting, with nothing new)
@@ -879,6 +909,8 @@ function drawProductWizard() {
       <h3>It's</h3><div class="iv-chips" data-pick="used_up">
         <button type="button" class="cat-chip${s.used_up ? " on" : ""}" data-value="1">Used up, and bought again</button>
         <button type="button" class="cat-chip${s.used_up ? "" : " on"}" data-value="">Kept (a tool, a ladder)</button></div>
+      <label class="check pw-critical-row"><input type="checkbox" class="pw-critical" ${s.critical ? "checked" : ""}>
+        ⚡ Critical: when it's on the shopping list, it's in Focus too</label>
       ${s.back && inv && placeOptions(inv).length ? `<h3>Where it goes in ${h(inv.name)}</h3>
         ${placeField(inv, s.location, 'class="pw-place"')}` : ""}
       <p class="pw-buttons"><button type="button" class="link pw-back">← Back</button>
@@ -901,6 +933,7 @@ function productWizardTyped(e) {
 
 async function productWizardChanged(e) {
   const t = e.target;
+  if (t.classList.contains("pw-critical")) { PW.state.critical = t.checked; return saveDraft("productDraft", PW.state); }
   if (t.classList.contains("pw-place")) {
     PW.state.location = Number(t.value) || null;
     if (PW.state.location) save(`inventoryPlace${currentInventory().id}`, t.value);
@@ -969,7 +1002,7 @@ async function productWizardNext() {
   s.saving = true;
   try {
     let p = await api("POST", "/products", { name: s.name, brand: s.brand, size: s.size, category: s.category, unit: s.unit,
-      used_up: !!s.used_up, url: s.url, codes: s.code ? [s.code] : [], image_lookup: PW.photo ? undefined : s.image || undefined });
+      used_up: !!s.used_up, critical: !!s.critical, url: s.url, codes: s.code ? [s.code] : [], image_lookup: PW.photo ? undefined : s.image || undefined });
     if (!p) return;
     if (PW.photo) p = (await uploadProductPicture(p.id, PW.photo)) || p;
     replaceProduct(p);
@@ -987,6 +1020,7 @@ function productSaved(p) {
   $("#product-wizard")?.close();
   renderList();
   if (back) openCounter(null, p, place, qty);  // (and they're counted, as the scan that found it would have)
+  else if (shoppingAfterProduct) { const add = shoppingAfterProduct; shoppingAfterProduct = null; add(p); }
   else toast(`${p.name} is in your products. ＋ Add to inventory counts some in.`);
 }
 
@@ -1040,13 +1074,107 @@ function productFromLink(link) {
   openProductWizard({ link });
 }
 
+// ---- drawing a barcode ----
+// A product's barcode drawn again, to scan from the screen: UPC-A (12 digits), EAN-13 (13) and
+// EAN-8 (8) when the check digit is right, else Code 128, which carries any text (so a scan of
+// it gives back the same code). As an SVG: black bars, with the number under them.
+
+const EAN_L = ["0001101", "0011001", "0010011", "0111101", "0100011", "0110001", "0101111", "0111011", "0110111", "0001011"];
+const EAN_R = EAN_L.map((p) => [...p].map((b) => (b === "1" ? "0" : "1")).join(""));
+const EAN_G = EAN_R.map((p) => [...p].reverse().join(""));
+const EAN_FIRST = ["LLLLLL", "LLGLGG", "LLGGLG", "LLGGGL", "LGLLGG", "LGGLLG", "LGGGLL", "LGLGLG", "LGLGGL", "LGGLGL"];
+// Code 128: each symbol's bar and space widths (values 0–105), and Stop.
+const C128 = ("212222 222122 222221 121223 121322 131222 122213 122312 132212 221213 221312 231212 112232 122132 122231 " +
+  "113222 123122 123221 223211 221132 221231 213212 223112 312131 311222 321122 321221 312212 322112 322211 212123 212321 " +
+  "232121 111323 131123 131321 112313 132113 132311 211313 231113 231311 112133 112331 132131 113123 113321 133121 313121 " +
+  "211331 231131 213113 213311 213131 311123 311321 331121 312113 312311 332111 314111 221411 431111 111224 111422 121124 " +
+  "121421 141122 141221 112214 112412 122114 122411 142112 142211 241211 221114 413111 241112 134111 111242 121142 121241 " +
+  "114212 124112 124211 411212 421112 421211 212141 214121 412121 111143 111341 131141 114113 114311 411113 411311 113141 " +
+  "114131 311141 411131 211412 211214 211232").split(" ");
+const C128_STOP = "2331112";
+
+// Whether a code's last digit is its EAN/UPC check digit.
+function eanOk(code) {
+  const d = [...code].map(Number), check = d.pop();
+  const sum = d.reverse().reduce((t, x, i) => t + x * (i % 2 ? 1 : 3), 0);
+  return (10 - (sum % 10)) % 10 === check;
+}
+
+// The barcode as modules ("1" a bar, "0" a space), and what to write under it.
+function barcodeModules(code) {
+  if (/^\d{12,13}$/.test(code) && eanOk(code)) {
+    const d = code.padStart(13, "0"), parity = EAN_FIRST[Number(d[0])];
+    let m = "101";
+    for (let i = 1; i <= 6; i++) m += (parity[i - 1] === "L" ? EAN_L : EAN_G)[Number(d[i])];
+    m += "01010";
+    for (let i = 7; i <= 12; i++) m += EAN_R[Number(d[i])];
+    return { modules: m + "101", kind: code.length === 12 ? "UPC-A" : "EAN-13" };
+  }
+  if (/^\d{8}$/.test(code) && eanOk(code)) {
+    let m = "101";
+    for (let i = 0; i < 4; i++) m += EAN_L[Number(code[i])];
+    m += "01010";
+    for (let i = 4; i < 8; i++) m += EAN_R[Number(code[i])];
+    return { modules: m + "101", kind: "EAN-8" };
+  }
+  // Code 128, character set B (printable ASCII); anything else is left out.
+  const values = [...code].map((c) => c.charCodeAt(0) - 32).filter((v) => v >= 0 && v < 95);
+  const all = [104, ...values];
+  all.push(all.reduce((t, v, i) => t + v * (i || 1), 0) % 103);
+  const widths = all.map((v) => C128[v]).join("") + C128_STOP;
+  let m = "";
+  [...widths].forEach((w, i) => { m += (i % 2 ? "0" : "1").repeat(Number(w)); });
+  return { modules: m, kind: "Code 128" };
+}
+
+function barcodeSvg(code) {
+  const { modules, kind } = barcodeModules(code);
+  const quiet = 10, height = 60, width = modules.length + quiet * 2;
+  let bars = "";
+  for (let i = 0; i < modules.length;) {
+    if (modules[i] !== "1") { i++; continue; }
+    let j = i;
+    while (modules[j] === "1") j++;
+    bars += `<rect x="${quiet + i}" y="0" width="${j - i}" height="${height}"/>`;
+    i = j;
+  }
+  return `<svg class="barcode-svg" xmlns="http://www.w3.org/2000/svg" viewBox="0 0 ${width} ${height + 14}" shape-rendering="crispEdges"
+    role="img" aria-label="${h(kind)} barcode ${h(code)}"><rect width="${width}" height="${height + 14}" fill="#fff"/>
+    <g fill="#000">${bars}</g><text x="${width / 2}" y="${height + 11}" text-anchor="middle" font-family="monospace" font-size="10" fill="#000">${h(code)}</text></svg>`;
+}
+
+// Something shown large, filling the screen (a barcode, to scan; a picture): a tap closes it.
+function showLarge(html, caption = "") {
+  const dlg = document.createElement("dialog");
+  dlg.className = "show-large";
+  dlg.innerHTML = `<div class="sl-body">${html}</div>${caption ? `<p class="sl-caption">${h(caption)}</p>` : ""}
+    <button type="button" class="sl-close" aria-label="Close">✕</button>`;
+  document.body.append(dlg);
+  dlg.addEventListener("click", () => dlg.close());
+  dlg.addEventListener("close", () => dlg.remove());
+  dlg.showModal();
+}
+
+// Searches for a product at a shop, in a new tab: its brand and name (and size).
+const SHOP_SEARCH = [
+  ["google", "Google", "G", (q) => `https://www.google.com/search?q=${encodeURIComponent(q)}`],
+  ["walmart", "Walmart", "W", (q) => `https://www.walmart.com/search?q=${encodeURIComponent(q)}`],
+  ["amazon", "Amazon", "a", (q) => `https://www.amazon.com/s?k=${encodeURIComponent(q)}`],
+];
+function shopSearchLinks(p) {
+  const q = [p.brand, p.name, p.size].filter(Boolean).join(" ");
+  return SHOP_SEARCH.map(([key, name, mark, url]) => `<a class="shop-search shop-${key}" href="${h(url(q))}" target="_blank"
+    rel="noopener noreferrer" title="Look for it on ${name}" aria-label="Look for it on ${name}">${mark}</a>`).join("");
+}
+
 // ---- products: the catalog ----
 
 function openProducts() {
   const dlg = $("#dialog"), inv = currentInventory();
   let q = "";
   const draw = () => {
-    const all = (S.data.products || []).filter((p) => !q || [fullName(p), p.category, ...p.codes].some((t) => (t || "").toLowerCase().includes(q)));
+    const test = wordsTest(q);
+    const all = (S.data.products || []).filter((p) => !test || test([fullName(p), p.category, ...p.codes]));
     const where = (p) => (S.data.items || []).filter((i) => i.product_id === p.id).map((i) => inventoryById(i.inventory_id)?.name).filter(Boolean);
     $(".pr-list", dlg).innerHTML = all.map((p) => `<li><button type="button" class="pr-open" data-product="${p.id}">
         ${p.image ? `<img src="${h(p.image)}" alt="" loading="lazy">` : "<span></span>"}
@@ -1085,7 +1213,7 @@ function openProduct(id, inv = currentInventory()) {
   const may = p.user_id === S.data.user.id || invItemsOf(p).some((i) => canChange(i));
   dlg.innerHTML = `<form method="dialog" class="dlg-head"><h2>${h(p.name)}</h2><button class="icon" aria-label="Close">✕</button></form>
     <div class="pw-what">
-      <div class="pw-pic">${p.image ? `<img src="${h(p.image)}" alt="">` : '<span class="muted small">No picture</span>'}
+      <div class="pw-pic">${p.image ? `<img src="${h(p.image)}" alt="" class="pd-pic" title="Show it larger">` : '<span class="muted small">No picture</span>'}
         <button type="button" class="link small pd-photo">${p.image ? "Change" : "+ Photo"}</button></div>
       <div class="pw-fields">
         <label>Name <input data-f="name" value="${h(p.name)}" required></label>
@@ -1093,15 +1221,19 @@ function openProduct(id, inv = currentInventory()) {
         <label>Size <input data-f="size" value="${h(p.size)}"></label>
       </div>
     </div>
-    <label>Its page at a shop <input data-f="url" type="url" value="${h(p.url || "")}" placeholder="https://www.walmart.com/ip/…"></label>
+    <label for="pd-url">Its page at a shop</label>
+    <div class="pd-url-row"><input id="pd-url" data-f="url" type="url" value="${h(p.url || "")}" placeholder="https://www.walmart.com/ip/…">
+      ${shopSearchLinks(p)}</div>
     ${p.url ? `<p class="small"><a href="${h(p.url)}" target="_blank" rel="noopener noreferrer">Open its page ↗</a></p>` : ""}
     <h3>Category</h3>${pickChips("category", categoryList(inv), p.category, "Another category").replaceAll("data-w=", "data-f=")}
     <h3>Counted in</h3>${pickChips("unit", unitList(), p.unit, "Other unit").replaceAll("data-w=", "data-f=")}
     <label class="check"><input type="checkbox" data-f="used_up" ${p.used_up ? "checked" : ""}> Used up, and bought again (else it's kept)</label>
-    <div class="ii-codes"><span>Barcodes</span> ${p.codes.map((c) => `<span class="ii-code"><code>${h(c)}</code><button type="button" class="link pd-code-del" data-code="${h(c)}" aria-label="Remove">✕</button></span>`).join("") || '<span class="muted">none</span>'}
+    <label class="check"><input type="checkbox" data-f="critical" ${p.critical ? "checked" : ""}> ⚡ Critical: when it's on the shopping list, it's in Focus too</label>
+    <div class="ii-codes"><span>Barcodes</span> ${p.codes.map((c) => `<span class="ii-code"><code>${h(c)}</code><button type="button" class="link pd-code-view" data-code="${h(c)}"
+      title="Show it as a barcode, to scan">View</button><button type="button" class="link pd-code-del" data-code="${h(c)}" aria-label="Remove">✕</button></span>`).join("") || '<span class="muted">none</span>'}
       <button type="button" class="link pd-code-scan">+ Scan one</button> <button type="button" class="link pd-code-type">+ Type one</button></div>
     <p class="ii-foot">${invItemsOf(p).length ? "" : '<button type="button" class="danger pd-delete">Delete it</button>'}</p>`;
-  if (!may) for (const c of dlg.querySelectorAll("input, button:not(.icon)")) c.disabled = true;
+  if (!may) for (const c of dlg.querySelectorAll("input, button:not(.icon):not(.pd-code-view)")) c.disabled = true;
   const saveProduct = async (changes) => {
     const r = await api("PATCH", `/products/${id}`, changes);
     if (!r) return;
@@ -1115,8 +1247,10 @@ function openProduct(id, inv = currentInventory()) {
     if (t.dataset.f) saveProduct({ [t.dataset.f]: t.type === "checkbox" ? t.checked : t.value });
   };
   dlg.onclick = async (e) => {
+    if (e.target.matches(".pd-pic")) return showLarge(`<img src="${h(p.image)}" alt="">`, fullName(p));
     const b = e.target.closest("button");
     if (!b) return;
+    if (b.classList.contains("pd-code-view")) return showLarge(barcodeSvg(b.dataset.code), fullName(p));
     const chips = b.closest("[data-pick]");
     if (chips && b.dataset.value !== undefined) return saveProduct({ [chips.dataset.pick]: b.dataset.value });
     if (b.classList.contains("pd-photo")) {
@@ -1189,7 +1323,7 @@ function openItem(id) {
       <label>Place ${placeField(inv, it.location_id, 'data-f="location_id"')}</label>
     </div>
     ${it.used_up ? `<div class="two">
-      <label title="Below this, “Buy …” goes on the shopping list">Keep at least <input type="number" data-f="keep_at_least" min="0" step="any" value="${it.keep_at_least ?? ""}" placeholder="none"></label>
+      <label title="Below this, it goes on the shopping list">Keep at least <input type="number" data-f="keep_at_least" min="0" step="any" value="${it.keep_at_least ?? ""}" placeholder="none"></label>
       <label title="How many to buy back up to (else the minimum)">Buy back up to <input type="number" data-f="restock_to" min="0" step="any" value="${it.restock_to ?? ""}" placeholder="the minimum"></label>
     </div>` : `<div class="ii-lend">${it.lent_to
       ? `Lent to <b>${h(it.lent_to)}</b>${it.lent_on ? ` on ${h(fmtDate(it.lent_on))}` : ""}. <button type="button" class="ii-returned">It's back</button>`
@@ -1496,6 +1630,12 @@ function bindInventory() {
     if (S.view !== "inventory") return;
     const t = e.target, inv = currentInventory();
     if (t.matches(".iv-layout")) { IV.layout = t.value; save("inventoryLayout", t.value); renderList(); }
+    else if (t.matches(".iv-shoplist")) {
+      if (await api("PATCH", `/inventories/${inv.id}`, { shopping_list_id: Number(t.value) })) {
+        await refresh();
+        toast(`What runs low here goes on “${shoppingListById(Number(t.value))?.name}”.`);
+      }
+    }
     else if (t.matches(".iv-share")) {
       if (await api("PATCH", `/inventories/${inv.id}`, { group_id: t.value ? Number(t.value) : null })) {
         await refresh();
@@ -1543,15 +1683,3 @@ async function deleteChosen() {
   toast(`${n} moved to the trash.`, async () => { await api("POST", "/items/bulk", { ids, changes: { deleted: false } }); await refresh(); });
 }
 
-// Ticking off a "Buy …" task from an inventory: how many were bought go in.
-async function boughtFor(taskId) {
-  const it = (S.data.items || []).find((i) => i.buy_task_id === taskId);
-  if (!it) return;
-  const need = Math.max((it.restock_to ?? it.keep_at_least ?? 1) - it.quantity, 1);
-  const got = prompt(`How many ${shownUnit(it.unit)} of “${it.name}” did you get?`.replace("  ", " "), fmtQty(need));
-  const n = Number(got);
-  if (got !== null && n > 0) {
-    const r = await api("POST", "/items/count", { inventory_id: it.inventory_id, item_id: it.id, delta: n });
-    if (r?.item) replaceItem(r.item);
-  }
-}

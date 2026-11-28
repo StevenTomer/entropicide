@@ -528,7 +528,7 @@ def bad(message):
 # owned() means "may see", and for a change (any method but GET) "may change" too (viewers may
 # only look). Deleting one for good (purge_document) checks the documents table, so it stays
 # its maker's alone.
-SHARED_VIEWS = ("tasks", "projects", "notes", "journals", "items", "inventories")
+SHARED_VIEWS = ("tasks", "projects", "notes", "journals", "items", "inventories", "shopping_lists")
 # What a user can see: theirs, and their groups' (for queries on those views and journals; the
 # user's id goes in twice).
 MINE = "(user_id = ? OR group_id IN (SELECT group_id FROM group_members WHERE user_id = ?))"
@@ -1733,13 +1733,120 @@ def inventory_data(uid):
     products = conn.execute(
         f"SELECT * FROM products WHERE user_id = ? OR id IN (SELECT product_id FROM items WHERE inventory_id IN ({marks})) "
         "ORDER BY name COLLATE NOCASE, id", (uid, *ids)).fetchall()
+    # The shopping lists g.user sees (their first made if they have none), and what's on them.
+    db.first_shopping_list(conn, uid)
+    conn.commit()
+    lists = [dict(r) for r in conn.execute(f"SELECT * FROM shopping_lists WHERE {MINE} ORDER BY position, id", (uid, uid))]
+    # (Where each inventory's low things go: its list, else its maker's first.)
+    for inv in invs:
+        first = conn.execute("SELECT id FROM shopping_lists WHERE user_id = ? ORDER BY position, id LIMIT 1", (inv["user_id"],)).fetchone()
+        inv["shopping_list"] = inv["shopping_list_id"] or (first and first[0])
+    list_ids = [x["id"] for x in lists] or [0]
+    entries = conn.execute(f"SELECT * FROM shopping_entries WHERE list_id IN ({marks_for(list_ids)}) ORDER BY id", list_ids).fetchall()
     return {"inventories": invs,
+            "shopping_lists": lists,
+            "shopping_entries": shopping_json(entries),
             "locations": [dict(r) for r in conn.execute(
                 f"SELECT * FROM locations WHERE inventory_id IN ({marks}) ORDER BY position, id", ids)],
             "products": products_json(products),
             "items": items_json(conn.execute(
                 f"SELECT * FROM items WHERE inventory_id IN ({marks}) AND deleted_at IS NULL ORDER BY name COLLATE NOCASE, id",
                 ids).fetchall())}
+
+
+def shopping_json(rows):
+    """Shopping entries as the browser gets them: with what's needed of a product's (its name,
+    brand, unit, category, ⚡ and picture), as a list shared with you may hold others' products."""
+    conn, out = db.get_db(), []
+    for r in rows:
+        e = dict(r) | {"critical": bool(r["critical"])}
+        p = r["product_id"] and conn.execute("SELECT * FROM products WHERE id = ?", (r["product_id"],)).fetchone()
+        if p:
+            e |= {"product": {"name": p["name"], "brand": p["brand"], "unit": p["unit"], "category": p["category"],
+                              "critical": bool(p["critical"]),
+                              "image": url_for("product_image", product_id=p["id"], v=p["image_blob_id"]) if p["image_blob_id"] else None}}
+        out.append(e)
+    return out
+
+
+def shopping_entry(entry_id):
+    """A shopping entry on a list g.user may see (and, for a change, change), else 404 / 403."""
+    row = db.get_db().execute("SELECT * FROM shopping_entries WHERE id = ?", (entry_id,)).fetchone()
+    if row is None:
+        abort(404)
+    owned("shopping_lists", row["list_id"])
+    return row
+
+
+def shopping_fields(data, conn):
+    out = {}
+    if "name" in data:
+        out["name"] = str(data["name"] or "").strip()[:200]
+    if "quantity" in data:
+        q = data["quantity"]
+        q = None if q in (None, "") else float(q)
+        if q is not None and not 0 < q <= 1e6:
+            raise ValueError("How many is more than none.")
+        out["quantity"] = q
+    if "critical" in data:
+        out["critical"] = 1 if data["critical"] else 0
+    if "inventory_id" in data:
+        out["inventory_id"] = check_ref("inventories", data["inventory_id"])
+    return out
+
+
+@app.post("/api/shopping")
+@login_required
+def add_shopping():
+    """Something added to a shopping list (list_id): a one-off ({"name"}), or a product
+    ({"product_id", "inventory_id"}: where it goes once bought); with quantity and critical."""
+    data, conn = body(), db.get_db()
+    try:
+        lst = owned("shopping_lists", int(data.get("list_id") or 0))
+        fields = shopping_fields(data, conn)
+        if data.get("product_id"):
+            p = product(int(data["product_id"]))
+            fields |= {"product_id": p["id"], "name": ""}
+            if not fields.get("inventory_id"):
+                raise ValueError("Say which inventory it goes into, once bought.")
+        elif not fields.get("name"):
+            raise ValueError("What's to buy?")
+    except (ValueError, TypeError) as e:
+        return bad(str(e))
+    fields |= {"list_id": lst["id"], "user_id": g.user["id"]}
+    entry_id = conn.execute(f"INSERT INTO shopping_entries ({', '.join(fields)}) VALUES ({', '.join('?' * len(fields))})",
+                            tuple(fields.values())).lastrowid
+    conn.commit()
+    return jsonify(shopping_json([shopping_entry(entry_id)])[0]), 201
+
+
+@app.patch("/api/shopping/<int:entry_id>")
+@login_required
+def change_shopping(entry_id):
+    row, conn = shopping_entry(entry_id), db.get_db()
+    try:
+        fields = shopping_fields(body(), conn)
+        if "name" in fields and not row["product_id"] and not fields["name"]:
+            raise ValueError("What's to buy?")
+        if row["product_id"]:
+            fields.pop("name", None)
+    except (ValueError, TypeError) as e:
+        return bad(str(e))
+    if fields:
+        conn.execute(f"UPDATE shopping_entries SET {', '.join(f'{k} = ?' for k in fields)} WHERE id = ?", (*fields.values(), entry_id))
+        conn.commit()
+    return jsonify(shopping_json([shopping_entry(entry_id)])[0])
+
+
+@app.delete("/api/shopping/<int:entry_id>")
+@login_required
+def remove_shopping(entry_id):
+    """Off the list: bought, or not wanted after all."""
+    shopping_entry(entry_id)
+    conn = db.get_db()
+    conn.execute("DELETE FROM shopping_entries WHERE id = ?", (entry_id,))
+    conn.commit()
+    return "", 204
 
 
 def codes_of(product_ids):
@@ -1820,7 +1927,7 @@ def product_fields(data):
             out[key] = str(value or "").strip()[:200]
         elif key == "unit":
             out[key] = str(value or "").strip()[:40]
-        elif key == "used_up":
+        elif key in ("used_up", "critical"):
             out[key] = 1 if value else 0
         elif key == "url":
             out[key] = product_url(value)
@@ -1863,13 +1970,12 @@ def set_product_codes(product_id, codes, add=False):
 
 
 def sync_product(product_id):
-    """Copies what a product says to its items (and so their "Buy …" tasks). Not committed."""
+    """Copies what a product says to its items. Not committed."""
     conn = db.get_db()
     p = conn.execute("SELECT * FROM products WHERE id = ?", (product_id,)).fetchone()
     for (item_id,) in conn.execute("SELECT id FROM items WHERE product_id = ?", (product_id,)).fetchall():
         conn.execute(f"UPDATE items SET {', '.join(f'{k} = ?' for k in PRODUCT_COPIED)} WHERE id = ?",
                      (*(p[k] for k in PRODUCT_COPIED), item_id))
-        restock_check(item_id)
 
 
 def write_product(data, row=None):
@@ -1912,50 +2018,6 @@ CODE_MAX = 200
 
 def fmt_count(n):
     return str(int(n)) if float(n).is_integer() else f"{n:g}"
-
-
-def shopping_project(inv):
-    """The project an inventory's "Buy …" tasks go in, made (and shared as it is) when first needed."""
-    conn = db.get_db()
-    if inv["shopping_id"]:
-        p = conn.execute("SELECT id, deleted_at, state FROM projects WHERE id = ?", (inv["shopping_id"],)).fetchone()
-        if p and not p["deleted_at"] and p["state"] != "done":
-            return p["id"]
-    pid = db.insert(conn, "projects", {"user_id": inv["user_id"], "name": f"Shopping: {inv['name']}", "state": "next",
-                                       "position": next_position("projects")})
-    if inv["group_id"]:
-        conn.execute("UPDATE documents SET group_id = ? WHERE id = ?", (inv["group_id"], pid))
-    conn.execute("UPDATE inventories SET shopping_id = ? WHERE id = ?", (pid, inv["id"]))
-    return pid
-
-
-def restock_check(item_id):
-    """Below its minimum, an item used up has one "Buy …" task (saying how many, to get back
-    up); back up to it, the task's done. Not committed."""
-    conn = db.get_db()
-    it = conn.execute("SELECT * FROM items WHERE id = ?", (item_id,)).fetchone()
-    task = it["buy_task_id"] and conn.execute(
-        "SELECT * FROM tasks WHERE id = ? AND completed_at IS NULL AND deleted_at IS NULL", (it["buy_task_id"],)).fetchone()
-    low = it["used_up"] and it["keep_at_least"] is not None and it["quantity"] < it["keep_at_least"] and not it["deleted_at"]
-    if not low:
-        if task:
-            conn.execute("UPDATE tasks SET completed_at = ? WHERE id = ?", (utcnow(), task["id"]))
-        return
-    need = max((it["restock_to"] or it["keep_at_least"]) - it["quantity"], 1)
-    unit = it["unit"] if it["unit"] and it["unit"] != "each" else ""  # ("Buy Batteries (4)", not "4 each")
-    title = f"Buy {it['name']} ({fmt_count(need)}{' ' + unit if unit else ''})"
-    if task:
-        if task["title"] != title:
-            conn.execute("UPDATE tasks SET title = ? WHERE id = ?", (title, task["id"]))
-        return
-    inv = conn.execute("SELECT * FROM inventories WHERE id = ?", (it["inventory_id"],)).fetchone()
-    if not inv:
-        return
-    project = shopping_project(inv)
-    tid = db.insert(conn, "tasks", {"user_id": inv["user_id"], "title": title, "state": "next", "project_id": project,
-                                    "position": next_position("tasks")})
-    conn.execute("UPDATE documents SET group_id = (SELECT group_id FROM documents WHERE id = ?) WHERE id = ?", (project, tid))
-    conn.execute("UPDATE items SET buy_task_id = ? WHERE id = ?", (tid, item_id))
 
 
 def lend(item_id, to):
@@ -2034,7 +2096,6 @@ def write_item(data, item=None):
     if "lent_to" in data:
         lend(item_id, data["lent_to"])
     set_related("item", item_id, given_ids(data, "related"))
-    restock_check(item_id)
     return item_id
 
 
@@ -2147,7 +2208,6 @@ def count_item():
         conn.execute("UPDATE items SET quantity = ?, updated_at = ? WHERE id = ?", (after, utcnow(), item["id"]))
         if code and data.get("item_id") and item["product_id"]:  # (counted by id with a new code: it's this one's now)
             set_product_codes(item["product_id"], [code], add=True)
-        restock_check(item["id"])
     except (ValueError, TypeError) as e:
         conn.rollback()
         return bad(str(e))
@@ -4296,8 +4356,10 @@ def category_fields(data, table):
         if data["color"] not in NOTE_COLORS:
             raise ValueError("Unknown colour.")
         out["color"] = data["color"]
-    if table in ("journals", "inventories") and "icon" in data:
+    if table in ("journals", "inventories", "shopping_lists") and "icon" in data:
         out["icon"] = clean_icon(data["icon"])
+    if table == "inventories" and "shopping_list_id" in data:  # (where its low things show)
+        out["shopping_list_id"] = check_ref("shopping_lists", data["shopping_list_id"])
     if table == "inventories" and "kind" in data:
         if data["kind"] not in ("stock", "home"):
             raise ValueError("An inventory is of things used up (stock) or kept (home).")
@@ -4360,7 +4422,9 @@ def named_list_routes(table, path):
         app.add_url_rule(rule, f"{table}_{fn.__name__}", login_required(fn), methods=methods)
 
 
-CONTAINS = {"journals": ("notes", "journal_id"), "inventories": ("items", "inventory_id")}
+# What's in a container, shared along with it (a shopping list's entries aren't documents: they
+# go with it as they are).
+CONTAINS = {"journals": ("notes", "journal_id"), "inventories": ("items", "inventory_id"), "shopping_lists": None}
 
 
 def share_container(table, row, group_id):
@@ -4373,18 +4437,17 @@ def share_container(table, row, group_id):
         raise ValueError("You can only share with a group you can change things in.")
     conn = db.get_db()
     conn.execute(f"UPDATE {table} SET group_id = ? WHERE id = ?", (group_id, row["id"]))
-    view, column = CONTAINS[table]
-    for (doc,) in conn.execute(f"SELECT id FROM {view} WHERE {column} = ?", (row["id"],)).fetchall():
-        set_group(doc, group_id)
-    if table == "inventories" and row["shopping_id"]:  # (its shopping list goes with it)
-        if conn.execute("SELECT 1 FROM projects WHERE id = ?", (row["shopping_id"],)).fetchone():
-            set_group(row["shopping_id"], group_id)
+    if CONTAINS[table]:
+        view, column = CONTAINS[table]
+        for (doc,) in conn.execute(f"SELECT id FROM {view} WHERE {column} = ?", (row["id"],)).fetchall():
+            set_group(doc, group_id)
 
 
 named_list_routes("areas", "areas")
 named_list_routes("note_categories", "note-categories")
 named_list_routes("journals", "journals")
 named_list_routes("inventories", "inventories")
+named_list_routes("shopping_lists", "shopping-lists")
 
 
 def note_from_task(t, journal_id=None):
@@ -4597,7 +4660,7 @@ def clean_icon(value):
 
 # An SVG icon of a project's, journal's or inventory's own: uploaded ({"svg": "<svg…>"}) or
 # downloaded ({"url": …}), cleaned as areas' are, kept in svg_icons; its icon says "svg:<version>".
-OWN_ICON_TABLES = {"projects": "project", "journals": "journal", "inventories": "inventory"}
+OWN_ICON_TABLES = {"projects": "project", "journals": "journal", "inventories": "inventory", "shopping_lists": "shopping"}
 
 
 @app.put("/api/icons/<kind>/<int:row_id>")
@@ -4962,7 +5025,7 @@ def update_settings():
     if "shortcuts" in data:
         keys = data["shortcuts"]
         if not isinstance(keys, list) or len(keys) > 40 or not all(
-                isinstance(k, str) and re.fullmatch(r"(project|journal|inventory):\d{1,12}", k) for k in keys):
+                isinstance(k, str) and re.fullmatch(r"(project|journal|inventory|shopping):\d{1,12}", k) for k in keys):
             return bad("Shortcuts are project:<id>, journal:<id> or inventory:<id>.")
         settings["shortcuts"] = list(dict.fromkeys(keys))
     if "serper_key" in data:

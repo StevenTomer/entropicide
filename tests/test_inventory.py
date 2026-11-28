@@ -56,20 +56,16 @@ def test_a_barcode_means_one_product(pantry):
     assert ann.post("/api/items", json={"product_id": rice, "inventory_id": other}, headers=H).status_code == 400
 
 
-def test_low_stock_makes_one_task_and_restocking_ends_it(app, pantry):
+def test_low_stock_makes_no_tasks(app, pantry):
+    """What's low goes on the Shopping page (which works it out), not into tasks."""
     ann, inv = pantry
     rice = ann.post("/api/items", json={"name": "Rice", "inventory_id": inv, "quantity": 3, "unit": "bags",
                                         "keep_at_least": 2, "restock_to": 6}, headers=H).get_json()["id"]
-    open_tasks = lambda: [t["title"] for t in ann.get("/api/data").get_json()["tasks"]]  # noqa: E731
-    assert open_tasks() == []
     count(ann, inv, item_id=rice, delta=-2)
-    assert open_tasks() == ["Buy Rice (5 bags)"]
-    count(ann, inv, item_id=rice, delta=-1)
-    assert open_tasks() == ["Buy Rice (6 bags)"]  # (one task, saying how many now)
-    projects = [p["name"] for p in ann.get("/api/data").get_json()["projects"]]
-    assert projects == ["Shopping: Pantry"]
-    count(ann, inv, item_id=rice, delta=6)
-    assert open_tasks() == []
+    d = ann.get("/api/data").get_json()
+    assert d["tasks"] == [] and d["projects"] == []
+    lists = d["shopping_lists"]
+    assert [x["name"] for x in lists] == ["Shopping"] and d["inventories"][0]["shopping_list"] == lists[0]["id"]
     # Kept things are never bought again, nor used up.
     shears = ann.post("/api/items", json={"name": "Shears", "inventory_id": inv, "used_up": False}, headers=H).get_json()
     assert shears["quantity"] == 1
@@ -126,9 +122,9 @@ def test_a_shared_inventory(app, user_client):
     assert count(cat, inv, code="222", delta=-1).status_code == 403
     assert count(dan, inv, code="222", delta=-1).status_code == 404
     assert items(dan) == {}
-    # The shopping list is shared too: Bob sees the task when Beans run low.
+    # Bob sees Beans running low (the Shopping page works it out from what he sees).
     bob.patch(f"/api/items/{items(bob)['Beans']['id']}", json={"keep_at_least": 5}, headers=H)
-    assert any(t["title"].startswith("Buy Beans") and t["group_id"] == gid for t in bob.get("/api/data").get_json()["tasks"])
+    assert items(bob)["Beans"]["keep_at_least"] == 5 and items(bob)["Beans"]["quantity"] < 5
     # Deleting the inventory takes what's in it (only whoever made it can).
     assert bob.delete(f"/api/inventories/{inv}", headers=H).status_code == 403
     ann.delete(f"/api/inventories/{inv}", headers=H)
@@ -153,13 +149,12 @@ def test_products_are_what_items_are(app, pantry):
     cabin = ann.post("/api/inventories", json={"name": "Cabin"}, headers=H).get_json()["id"]
     for where in (inv, cabin):
         count(ann, where, product_id=p["id"], delta=6)
-    # Renaming the product renames its items, and their "Buy …" task.
+    # Renaming the product renames its items.
     soup = items(ann)["Tomato soup"]["id"]
     ann.patch(f"/api/items/{soup}", json={"keep_at_least": 10}, headers=H)
     ann.patch(f"/api/products/{p['id']}", json={"name": "Tomato bisque", "unit": "tins"}, headers=H)
     d = ann.get("/api/data").get_json()
     assert sorted((i["name"], i["unit"]) for i in d["items"]) == [("Tomato bisque", "tins")] * 2
-    assert any(t["title"] == "Buy Tomato bisque (4 tins)" for t in d["tasks"])
     # A picture, of its own (not an attachment of any item).
     import io
     r = ann.post(f"/api/products/{p['id']}/image", data={"file": (io.BytesIO(b"\x89PNG fake"), "soup.png")},

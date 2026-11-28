@@ -1286,3 +1286,38 @@ dialog.icon-picker { width: min(26rem, calc(100vw - 1rem)); }
 @media (max-width: 40rem) { .tb-shortcut .tb-name { display: none; } .tb-shortcut { border: 0; padding: 0.125rem 0.25rem; } }
 .own-svg { width: 1.15em; height: 1.15em; vertical-align: -0.2em; object-fit: contain; }
 .ip-more { display: flex; flex-wrap: wrap; gap: 0.5rem 1rem; align-items: center; }
+/* A product's page: its picture and barcode shown large, and looking it up at shops */
+.pd-pic { cursor: zoom-in; }
+dialog.show-large { width: 100vw; height: 100dvh; max-width: none; max-height: none; margin: 0; padding: 1rem; border: 0;
+  background: #fff; display: flex; flex-direction: column; align-items: center; justify-content: center; cursor: zoom-out; }
+dialog.show-large:not([open]) { display: none; }
+.sl-body { flex: 1; min-height: 0; width: 100%; display: flex; align-items: center; justify-content: center; }
+.sl-body img { max-width: 100%; max-height: 100%; object-fit: contain; }
+.sl-body .barcode-svg { width: min(100%, 36rem); height: auto; }
+.sl-caption { color: #333; margin: 0.5rem 0 0; text-align: center; }
+.sl-close { position: absolute; top: 0.5rem; right: 0.5rem; background: none; border: 0; font-size: 1.25rem; color: #333; }
+.ii-code .pd-code-view { margin: 0 0.375rem 0 0.375rem; font-size: 0.8125rem; }
+.pd-url-row { display: flex; gap: 0.375rem; align-items: center; margin: 0.25rem 0 0.5rem; }
+.pd-url-row input { flex: 1; min-width: 0; }
+.shop-search { flex-shrink: 0; display: inline-flex; align-items: center; justify-content: center; width: 2rem; height: 2rem;
+  border-radius: 0.5rem; font: 700 1rem/1 system-ui, sans-serif; color: #fff; text-decoration: none; }
+.shop-google { background: #4285f4; }
+.shop-walmart { background: #0071ce; }
+.shop-amazon { background: #232f3e; color: #ff9900; }
+/* The Shopping page (and its critical things on Focus) */
+.nav-item.critical { color: var(--danger, #c0392b); font-weight: 600; background: color-mix(in srgb, var(--danger, #c0392b) 12%, transparent); }
+.nav-item.critical .count { color: var(--danger, #c0392b); }
+.sh-add { display: flex; gap: 0.5rem; margin: 0.5rem 0; }
+.sh-add .sh-add-text { flex: 1; min-width: 0; font-size: 1.05rem; padding: 0.5rem; }
+.sh-matches { display: flex; flex-direction: column; gap: 0.25rem; margin-bottom: 0.5rem; }
+.sh-matches:empty { display: none; }
+.sh-match { display: flex; gap: 0.5rem; align-items: center; text-align: left; padding: 0.375rem 0.5rem; }
+.sh-match img, .sh-match > span:first-child { width: 2rem; height: 2rem; object-fit: contain; border-radius: 0.25rem; flex-shrink: 0; }
+.sh-row { display: flex; gap: 0.625rem; align-items: center; padding: 0.375rem 0.25rem; border-bottom: 1px solid var(--line); }
+.sh-row .row-body { flex: 1; min-width: 0; }
+.sh-row .sh-tick { width: 1.375rem; height: 1.375rem; flex-shrink: 0; margin: 0; }
+.sh-row .sh-name { font-size: 0.95rem; }
+.sh-crit { background: none; border: 0; padding: 0.25rem; font-size: 1.15rem; opacity: 0.25; filter: grayscale(1); }
+.sh-crit.on { opacity: 1; filter: none; }
+.sh-row.critical { background: color-mix(in srgb, #f5b400 10%, transparent); }
+.sh-critical-head { color: #b07d00; }

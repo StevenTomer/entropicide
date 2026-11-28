@@ -1321,3 +1321,6 @@ dialog.show-large:not([open]) { display: none; }
 .sh-crit.on { opacity: 1; filter: none; }
 .sh-row.critical { background: color-mix(in srgb, #f5b400 10%, transparent); }
 .sh-critical-head { color: #b07d00; }
+.sh-link { color: var(--accent); }
+.sh-row .sh-open { color: var(--text); text-align: left; font-size: 0.95rem; }
+.iv-row .iv-product { font-size: inherit; }

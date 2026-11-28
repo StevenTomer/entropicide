@@ -18,6 +18,9 @@ def test_one_offs_and_products(user_client):
     assert (gum["name"], gum["critical"], gum["product_id"]) == ("Gum drops", True, None)
     e = add(product_id=soup, inventory_id=inv, quantity=6).get_json()
     assert (e["product"]["name"], e["product"]["unit"], e["inventory_id"], e["quantity"]) == ("Tomato soup", "cans", inv, 6)
+    assert e["product"]["url"] is None
+    ann.patch(f"/api/products/{soup}", json={"url": "walmart.com/ip/1"}, headers=H)
+    assert data(ann)["shopping_entries"][-1]["product"]["url"] == "https://walmart.com/ip/1"  # (its shop link, on the list)
     assert add(product_id=soup).status_code == 400  # (which inventory it goes into)
     assert add(name="").status_code == 400
     # ⚡ on a product, and on an entry.

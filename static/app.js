@@ -919,6 +919,37 @@ function filtered(list) {
 
 const fold = (s) => String(s ?? "").normalize("NFD").replace(/[\u0300-\u036f]/g, "").toLowerCase();
 
+// A word and its plural alike: a word as its singular ("pretzels" pretzel, "boxes" box,
+// "berries" berry). (inventory.js's search uses it too.)
+function singular(word) {
+  if (word.length > 4 && word.endsWith("ies")) return word.slice(0, -3) + "y";              // berries
+  if (word.length > 4 && /(ches|shes|sses|xes|zes)$/.test(word)) return word.slice(0, -2);  // boxes, dishes
+  if (word.length > 3 && word.endsWith("s") && !/(ss|us|is)$/.test(word)) return word.slice(0, -1);  // pretzels
+  return word;
+}
+
+// Folded text with every word singular (what's between the words kept, so a phrase still
+// matches); remembered, as a list's texts are searched again at each key.
+const singularCache = new Map();
+function singulars(text) {
+  let out = singularCache.get(text);
+  if (out === undefined) {
+    if (singularCache.size > 5000) singularCache.clear();
+    out = text.replace(/[\p{L}\p{N}]+/gu, singular);
+    singularCache.set(text, out);
+  }
+  return out;
+}
+
+// Whether folded text has the folded words v: as they are, or with each word singular, so
+// "pretzels" finds "pretzel rods" and "pretzel" finds "mini pretzels". ("tomatoes" is
+// "tomatoe", so a word ending in e matches without it too: tomato.)
+function textHas(text, v) {
+  if (text.includes(v)) return true;
+  const t = singulars(text), w = singulars(v);
+  return t.includes(w) || (w.length > 4 && w.endsWith("e") && t.includes(w.slice(0, -1)));
+}
+
 // The search box as terms: {neg, field (one of fields, or null), text (folded)}. #tag is tag:.
 function parseSearch(q, fields) {
   const terms = [];
@@ -983,17 +1014,17 @@ function taskMatches(t, terms, blocked) {
     const v = term.field && ["before", "after", "on"].includes(term.field) ? searchDay(term.text) : term.text;
     const hit = {
       tag: () => tags.some((x) => x === v || x.startsWith(v)),
-      title: () => title.includes(v),
-      area: () => area.includes(v) || (v === "none" && !taskArea(t)),
-      project: () => project.includes(v) || (v === "none" && !t.project_id),
+      title: () => textHas(title, v),
+      area: () => textHas(area, v) || (v === "none" && !taskArea(t)),
+      project: () => textHas(project, v) || (v === "none" && !t.project_id),
       in: () => fold(STATE_LABEL[t.state]).startsWith(v) || t.state.startsWith(v),
       is: () => taskIs(t, v, blocked),
       has: () => taskHas(t, v),
       before: () => !!day && day < v,
       after: () => !!day && day > v,
       on: () => days.some((d) => d.startsWith(v)),
-    }[term.field]?.() ?? (title.includes(v) || text.includes(v) || tags.some((x) => x.includes(v)) ||
-      area.includes(v) || project.includes(v) || others.includes(v));
+    }[term.field]?.() ?? (textHas(title, v) || textHas(text, v) || tags.some((x) => textHas(x, v)) ||
+      textHas(area, v) || textHas(project, v) || textHas(others, v));
     return term.neg ? !hit : hit;
   });
 }

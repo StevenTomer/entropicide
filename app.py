@@ -1763,7 +1763,7 @@ def shopping_json(rows):
         p = r["product_id"] and conn.execute("SELECT * FROM products WHERE id = ?", (r["product_id"],)).fetchone()
         if p:
             e |= {"product": {"name": p["name"], "brand": p["brand"], "unit": p["unit"], "category": p["category"],
-                              "critical": bool(p["critical"]),
+                              "critical": bool(p["critical"]), "url": p["url"],
                               "image": url_for("product_image", product_id=p["id"], v=p["image_blob_id"]) if p["image_blob_id"] else None}}
         out.append(e)
     return out

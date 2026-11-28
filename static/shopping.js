@@ -36,17 +36,20 @@ function shoppingRows(listId = null) {
     const p = it.product_id && productById(it.product_id);
     const need = Math.max((it.restock_to ?? it.keep_at_least) - it.quantity, 1);
     rows.push({ key: `low:${it.id}`, kind: "low", item: it, name: it.name, brand: it.brand, unit: it.unit,
-      category: it.category, image: pictureOf(it), critical: !!p?.critical, need, inv });
+      category: it.category, image: pictureOf(it), critical: !!p?.critical, need, inv, url: p?.url || it.url || "" });
   }
   for (const e of S.data.shopping_entries || []) {
     if (listId !== null && e.list_id !== listId) continue;
     const p = e.product;
     rows.push({ key: `entry:${e.id}`, kind: "entry", entry: e, name: p ? p.name : e.name, brand: p?.brand || "",
-      unit: p?.unit || "", category: p?.category || "", image: p?.image || "", critical: !!(e.critical || p?.critical),
+      unit: p?.unit || "", category: p?.category || "", image: p?.image || "", critical: !!(e.critical || p?.critical), url: p?.url || "",
       need: e.quantity, inv: e.inventory_id && inventoryById(e.inventory_id) });
   }
   return rows;
 }
+
+// The product a row is of (what's low, or a product added), if there is one.
+const shoppingProductId = (r) => (r.kind === "low" ? r.item.product_id : r.entry.product_id) || null;
 
 const shoppingCount = () => shoppingRows().length;
 const shoppingCritical = () => shoppingRows().filter((r) => r.critical);
@@ -58,11 +61,15 @@ function shoppingRow(r) {
     r.kind === "low" ? `<span class="iv-low">Low: ${fmtQty(r.item.quantity)} left, keep ${fmtQty(r.item.keep_at_least)}</span>` : "",
     r.need ? `<span>Get ${fmtQty(r.need)}${unit ? ` ${h(unit)}` : ""}</span>` : "",
     r.inv ? `<span>for ${h(r.inv.name)}</span>` : r.kind === "entry" && !r.entry.product_id ? '<span class="muted">one-off</span>' : "",
+    // (Its page at a shop, to order it or check the price there.)
+    r.url ? `<a class="sh-link" href="${h(r.url)}" target="_blank" rel="noopener noreferrer" title="${h(r.url)}">${h(hostOf(r.url) || "Its page")} ↗</a>` : "",
   ].filter(Boolean).join("");
   return `<div class="sh-row${r.critical ? " critical" : ""}" data-sh="${r.key}">
     <input type="checkbox" class="sh-tick" aria-label="Got it: ${h(r.name)}" title="Got it">
     ${r.image ? `<img class="iv-thumb" src="${h(r.image)}" alt="" loading="lazy">` : '<span class="iv-thumb"></span>'}
-    <div class="row-body"><span class="sh-name">${h(r.name)}</span>${meta ? `<div class="meta">${meta}</div>` : ""}</div>
+    <div class="row-body">${shoppingProductId(r)
+      ? `<button type="button" class="link sh-name sh-open" title="Open the product">${h(r.name)}</button>`
+      : `<span class="sh-name">${h(r.name)}</span>`}${meta ? `<div class="meta">${meta}</div>` : ""}</div>
     <button type="button" class="sh-crit${r.critical ? " on" : ""}" title="${r.critical ? "Critical: in Focus too (tap: not critical)" : "Make it critical: in Focus too"}"
       aria-pressed="${r.critical}" aria-label="Critical">⚡</button>
     ${r.kind === "entry" ? '<button type="button" class="icon sh-del" title="Take it off the list" aria-label="Take it off the list">✕</button>' : ""}
@@ -238,6 +245,11 @@ function bindShopping() {
     const b = e.target.closest("button");
     if (!b) return;
     if (b.classList.contains("sh-go")) return setView("shopping");
+    if (row && b.classList.contains("sh-open")) {
+      const r = shoppingRows().find((x) => x.key === row.dataset.sh), id = r && shoppingProductId(r);
+      if (!productById(id)) return toast("That product is someone else's, in an inventory you don't see.");
+      return openProduct(id, r.inv || currentInventory());
+    }
     if (row && b.classList.contains("sh-crit")) return toggleCritical(row.dataset.sh);
     if (row && b.classList.contains("sh-del")) {
       const id = Number(row.dataset.sh.slice(6)), e2 = S.data.shopping_entries.find((x) => x.id === id);

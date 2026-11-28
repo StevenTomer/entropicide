@@ -5,6 +5,10 @@ Settings → Troubleshooting.
 
 ## Unreleased
 
+- On the Shopping list, a product with a shop link has it right there (“walmart.com ↗”), and tapping
+  a product's name opens its page. The Inventory list has both too (*Product*, and the shop link).
+- **Task search finds plurals too:** “pretzels” finds “Buy pretzel rods”, “dish” finds “Wash the
+  dishes”, as the inventory's search does. (A /regex/ search is still exact.)
 - **Shopping, a page of its own:** what's running low in your inventories is on it by itself, and
   you can add anything else: a one-off (gum drops) or a product (which goes into its inventory
   once bought). Mark anything ⚡ critical: it's listed first, shows in Focus too, and turns

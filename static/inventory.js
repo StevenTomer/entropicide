@@ -209,13 +209,7 @@ function selectBar(shown) {
 // alike: "pretzels" finds Pretzel, "boxes" Box, "berries" Blueberry. Both the words searched for
 // and the text searched are brought to their singular, without accents or case.
 
-function singular(word) {
-  if (word.length > 4 && word.endsWith("ies")) return word.slice(0, -3) + "y";              // berries
-  if (word.length > 4 && /(ches|shes|sses|xes|zes)$/.test(word)) return word.slice(0, -2);  // boxes, dishes
-  if (word.length > 3 && word.endsWith("s") && !/(ss|us|is)$/.test(word)) return word.slice(0, -1);  // pretzels
-  return word;
-}
-
+// (singular is app.js's.)
 function plainWords(text) {
   return String(text || "").normalize("NFD").replace(/[\u0300-\u036f]/g, "").toLowerCase()
     .split(/[^\p{L}\p{N}]+/u).filter(Boolean).map(singular);
@@ -251,6 +245,9 @@ function itemRow(it, withPlace) {
     it.lent_to ? `<span class="iv-lent">Lent to ${h(it.lent_to)}${it.lent_on ? `, ${h(fmtDate(it.lent_on))}` : ""}</span>` : "",
     isLow(it) ? `<span class="iv-low">Low: keep ${fmtQty(it.keep_at_least)}</span>` : "",
     it.group_id ? sharedMeta(it, "item") : "",
+    // (What it is, a tap away: its product's page, and its page at a shop.)
+    it.product_id && productById(it.product_id) && !IV.selecting ? '<button type="button" class="link iv-product" title="Open the product: its picture, barcodes, ⚡ …">Product</button>' : "",
+    it.url && !IV.selecting ? `<a class="sh-link" href="${h(it.url)}" target="_blank" rel="noopener noreferrer" title="${h(it.url)}">${h(hostOf(it.url) || "Its page")} ↗</a>` : "",
     ...it.tags.map((t) => `<span class="tag">${h(t)}</span>`),
   ].filter(Boolean).join("");
   const count = it.used_up
@@ -1622,6 +1619,7 @@ function bindInventory() {
       return refresh();
     }
     if (row && b.classList.contains("iv-open")) return openItem(Number(row.dataset.item));
+    if (row && b.classList.contains("iv-product")) return openProduct(itemById(Number(row.dataset.item)).product_id, inv);
     if (row && (b.classList.contains("iv-minus") || b.classList.contains("iv-plus"))) {
       return countIn({ item_id: Number(row.dataset.item) }, b.classList.contains("iv-plus") ? 1 : -1);
     }

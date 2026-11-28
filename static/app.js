@@ -1236,7 +1236,9 @@ function prioTint(t) {
 function notesBlock(t) {
   if (!t.notes) return "";
   const locked = !!(t.completed_at || t.deleted_at);
-  return `<div class="notes note-body row-text${locked ? " locked" : ""}">${showBody(t.notes)}</div>`;
+  // (A checklist is shown whole, to tick from the list; other text is cut short.)
+  const whole = t.notes.includes("<ul data-check>");
+  return `<div class="notes note-body row-text${locked ? " locked" : ""}${whole ? " whole" : ""}">${showBody(t.notes)}</div>`;
 }
 
 // A click on a checklist box in a task's text shown in shown (a list row, or Focus): ticks it.

@@ -5,6 +5,7 @@ Settings → Troubleshooting.
 
 ## Unreleased
 
+- A task with a checklist shows the whole checklist in lists, not just its first lines.
 - **Which version:** Settings → Troubleshooting says which version of Entropicide is running (its
   commit and date).
 - **Fixed:** in the app, Back could still close it, straight after opening or on a second press in

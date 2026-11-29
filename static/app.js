@@ -1142,13 +1142,13 @@ function renderNav() {
          <span class="nav-label">Projects</span>${projects ? `<span class="count">${projects}</span>` : ""}</a>
        <button class="icon add-project" title="New project" aria-label="New project">+</button>
      </div>` +
-    navItem("review", "Review", reviewDue().length) +
-    (myGroups().length ? navItem("shared", "👥 Shared", viewTasks("shared").filter((t) => t.assigned_to === S.data.user.id).length) : "") +
-    navItem("timeline", "Timeline", 0, S.view.startsWith("timeline:") ? "active" : "") +
+    navItem("shopping", "Shopping", shoppingCount(), shoppingCritical().length ? "critical" : "") +
+    navItem("inventory", "Inventory", (S.data.items || []).filter(isLow).length) +
     navItem("notes", "Notes", 0) +
     navItem("journal", "Journal", 0) +
-    navItem("inventory", "Inventory", (S.data.items || []).filter(isLow).length) +
-    navItem("shopping", "Shopping", shoppingCount(), shoppingCritical().length ? "critical" : "") +
+    navItem("timeline", "Timeline", 0, S.view.startsWith("timeline:") ? "active" : "") +
+    (myGroups().length ? navItem("shared", "👥 Shared", viewTasks("shared").filter((t) => t.assigned_to === S.data.user.id).length) : "") +
+    navItem("review", "Review", reviewDue().length) +
     navItem("links", "Links", 0) +
     navItem("logbook", "Logbook", 0) +
     navItem("trash", "Trash", 0);

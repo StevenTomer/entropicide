@@ -75,7 +75,18 @@ const noteDay = (n) => n.entry_date || (n.created_at ? localStamp(n.created_at)[
 const noteMoment = (n) => `${noteDay(n)} ${n.entry_time || (n.created_at ? localStamp(n.created_at)[1] : "")}`;
 const timeNow = () => nowStamp().slice(11, 16);
 
-// How well n matches the search terms (higher is better), or -1 if it doesn't.
+// How many times v is in text (up to 5), the start of a word counting for more.
+function timesIn(text, v) {
+  let count = 0;
+  if (!v) return 0;
+  for (let at = text.indexOf(v); at >= 0 && count < 5; at = text.indexOf(v, at + v.length)) {
+    count += at === 0 || /\W/.test(text[at - 1]) ? 1.5 : 1;
+  }
+  return count;
+}
+
+// How well n matches the search terms (higher is better), or -1 if it doesn't. Words find
+// their plurals too (app.js textHas).
 function noteScore(n, terms) {
   const title = fold(n.title), text = fold(noteText(n)), tags = n.tags.map(fold);
   const cat = fold(categoryById(n.category_id)?.name), journal = fold(journalById(n.journal_id)?.name);
@@ -87,10 +98,10 @@ function noteScore(n, terms) {
     let hit = false, s = 0;
     const v = t.text;
     if (t.field === "tag") { hit = tags.some((x) => x === v || x.startsWith(v)); s = 3; }
-    else if (t.field === "cat" || t.field === "category") { hit = cat.includes(v) || (v === "none" && !n.category_id); s = 2; }
-    else if (t.field === "journal") { hit = !!n.journal_id && journal.includes(v); s = 1; }
-    else if (t.field === "area") { hit = area.includes(v); s = 1; }
-    else if (t.field === "title") { hit = title.includes(v); s = 6; }
+    else if (t.field === "cat" || t.field === "category") { hit = textHas(cat, v) || (v === "none" && !n.category_id); s = 2; }
+    else if (t.field === "journal") { hit = !!n.journal_id && textHas(journal, v); s = 1; }
+    else if (t.field === "area") { hit = textHas(area, v); s = 1; }
+    else if (t.field === "title") { hit = textHas(title, v); s = 6; }
     else if (t.field === "is") {
       hit = { pinned: n.pinned, journal: !!n.journal_id, entry: !!n.journal_id, note: !n.journal_id, archived: !!n.archived_at,
         waypoint: !!n.waypoint }[v] ?? false;
@@ -100,13 +111,15 @@ function noteScore(n, terms) {
     else if (t.field === "after") hit = noteDay(n) > searchDay(v);
     else if (t.field === "on") hit = noteDay(n).startsWith(searchDay(v));
     else {
-      const inTitle = title.includes(v);
-      let count = 0;
-      for (let at = text.indexOf(v); at >= 0 && count < 5; at = text.indexOf(v, at + v.length)) {
-        count += at === 0 || /\W/.test(text[at - 1]) ? 1.5 : 1;  // the start of a word counts for more
+      const inTitle = textHas(title, v);
+      // (How often it's in the text: as typed, else as its singular, so plurals count too.)
+      let count = timesIn(text, v);
+      if (!count && textHas(text, v)) {
+        const w = singulars(v), st = singulars(text);
+        count = timesIn(st, w) || timesIn(st, w.slice(0, -1));
       }
-      const inTags = tags.some((x) => x.includes(v)), inCat = cat.includes(v) || journal.includes(v);
-      hit = inTitle || count > 0 || inTags || inCat || others.includes(v) || area.includes(v);
+      const inTags = tags.some((x) => textHas(x, v)), inCat = textHas(cat, v) || textHas(journal, v);
+      hit = inTitle || count > 0 || inTags || inCat || textHas(others, v) || textHas(area, v);
       s = (inTitle ? 6 + (title.startsWith(v) ? 2 : 0) : 0) + count + (inTags ? 3 : 0) + (inCat ? 2 : 0) + (hit ? 0.5 : 0);
     }
     if (t.neg ? hit : !hit) return -1;

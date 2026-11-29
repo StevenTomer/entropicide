@@ -337,8 +337,6 @@ async function makeBarcodeReader() {
 
 // 📷 beside a choice of place: scanning a place's QR label (Labels, on the inventory) chooses
 // it, as if picked from the list (so it saves the same way).
-const scanPlaceButton = (inv) => `<button type="button" class="icon scan-place" data-inv="${inv.id}"
-  title="Scan the place's QR label" aria-label="Scan the place's label">📷</button>`;
 
 // A place, for a button: where it is (muted), then itself. "Garage › Shelf unit 2 › **Shelf 1**".
 function placeLabel(id) {
@@ -348,80 +346,155 @@ function placeLabel(id) {
   return (parts.length > 1 ? `<span class="muted">${h(parts.slice(0, -1).join(" › "))} › </span>` : "") + `<b>${h(parts.at(-1))}</b>`;
 }
 
-// A place to choose, in a form: a button showing the whole path, which opens pickPlace, and 📷
-// to scan its label. The choice is in a hidden input (attrs: its data-f or class), which says
-// "change" as a select would.
-const placeField = (inv, value, attrs) => `<span class="place-pick" data-inv="${inv.id}">
-  <input type="hidden" ${attrs} value="${value ?? ""}">
-  <button type="button" class="place-choose">${placeLabel(value)}</button>${scanPlaceButton(inv)}</span>`;
+// ---- choosing a place: one line of buttons ----
+// Each level a joined row of buttons: Room [Storage|Garage]  Unit [1|2|3]  Shelf [1|2|Top].
+// Places are mostly numbered, so a level is labelled by the word before the numbers ("Shelving
+// unit 3" is Unit [3]), and its buttons are just the numbers; "Top shelf" is [Top] among the
+// shelves; a name with no number is a button of its own; rooms drop "room" ("Storage room" is
+// Storage). Choosing one shows what's inside it, after it on the same line; choosing it again
+// goes back up. The names themselves aren't changed: only how they're shown here.
 
-function setPlacePick(pick, id) {
-  const input = $("input[type=hidden]", pick);
-  input.value = id ?? "";
-  $(".place-choose", pick).innerHTML = placeLabel(id);
-  input.dispatchEvent(new Event("change", { bubbles: true }));
+const capitalized = (w) => w.charAt(0).toUpperCase() + w.slice(1);
+
+// A room's button: its name without the word "room" ("Living room": Living; "Bedroom" stays).
+function roomText(name) {
+  const short = name.replace(/\s*\broom\b\s*/i, " ").trim();
+  return short && !/^\d+$/.test(short) ? short : name;
 }
 
-// Chooses a place in an inventory: its tree (indented, with how many things are in each), a
-// box to find one by name, No place, a new one, or its label scanned. Resolves to its id, null
-// for no place, or undefined if nothing was chosen.
-function pickPlace(inv, current = null, { title = "Choose a place", none = true, add = true } = {}) {
+// A level's label and buttons ([{id, text}]), from its places (top: the rooms).
+function placeLevel(places, top) {
+  const sorted = [...places].sort((a, b) => natural(a.name, b.name));
+  if (top) return { label: "Room", buttons: sorted.map((l) => ({ id: l.id, text: roomText(l.name) })) };
+  // The level's word: the most common last word before a number ("Shelving unit 3": unit).
+  const numbered = sorted.map((l) => [l, l.name.match(/^(.*?)\s*(\d+[a-z]?)$/i)]);
+  const counts = new Map();
+  for (const [, m] of numbered) {
+    const word = m?.[1].trim().split(/\s+/).at(-1)?.toLowerCase();
+    if (word) counts.set(word, (counts.get(word) || 0) + 1);
+  }
+  const word = [...counts.entries()].sort((a, b) => b[1] - a[1])[0]?.[0] || "";
+  const own = [], nums = [], extra = [];
+  for (const [l, m] of numbered) {
+    const prefixWord = m?.[1].trim().split(/\s+/).at(-1)?.toLowerCase();
+    if (m && word && prefixWord === word) nums.push({ id: l.id, text: m[2] });
+    else if (!m && word && new RegExp(`\\b${word}\\b`, "i").test(l.name) && l.name.toLowerCase() !== word) {
+      // ("Top shelf", "Shelf top": Top, among the shelves.)
+      extra.push({ id: l.id, text: capitalized(l.name.replace(new RegExp(`\\s*\\b${word}\\b\\s*`, "i"), " ").trim()) });
+    } else own.push({ id: l.id, text: l.name });
+  }
+  return { label: word ? capitalized(word) : "In", buttons: [...own, ...nums, ...extra] };
+}
+
+// The name offered for a new place inside parent (null: a room): the next number of its level
+// ("Shelf 5" after Shelf 4), else nothing.
+function nextPlaceName(inv, parent) {
+  const kids = (S.data.locations || []).filter((l) => l.inventory_id === inv.id && (l.parent_id ?? null) === parent);
+  let best = null;
+  for (const l of kids) {
+    const m = l.name.match(/^(.*?)\s*(\d+)$/);
+    if (m && (!best || Number(m[2]) > best[1])) best = [m[1], Number(m[2])];
+  }
+  return best ? `${best[0]} ${best[1] + 1}`.trim() : "";
+}
+
+// The line of buttons for chosen (a place's id, or null), in inventory inv.
+function placeRows(inv, chosen, { none = true, add = true } = {}) {
+  const places = (S.data.locations || []).filter((l) => l.inventory_id === inv.id);
+  const chain = [];
+  for (let l = locationById(chosen); l && !chain.includes(l.id); l = locationById(l.parent_id)) chain.unshift(l.id);
+  const levels = [{ parent: null, on: chain[0] }];
+  chain.forEach((id, k) => levels.push({ parent: id, on: chain[k + 1] }));
+  let html = "";
+  levels.forEach(({ parent, on }, k) => {
+    const kids = places.filter((l) => (l.parent_id ?? null) === parent);
+    if (!kids.length) return;
+    const level = placeLevel(kids, k === 0);
+    html += `<span class="pr-level"><span class="pr-label">${h(level.label)}</span><span class="pr-seg" role="group" aria-label="${h(level.label)}">${
+      level.buttons.map((b) => `<button type="button" class="pr-btn${b.id === on ? " on" : ""}" data-place="${b.id}"
+        aria-pressed="${b.id === on}" title="${h(placePath(b.id))}">${h(b.text)}</button>`).join("")}</span></span>`;
+  });
+  if (!places.length) html += '<span class="muted small">No places yet: + adds one (a room, to begin with).</span>';
+  html += `<span class="pr-tools">${add ? `<button type="button" class="icon pr-add" title="${chosen ? "A new place inside this one" : "A new room"}" aria-label="A new place">+</button>` : ""}
+    <button type="button" class="icon pr-scan" title="Scan the place's QR label" aria-label="Scan the place's label">📷</button>
+    ${none && chosen ? '<button type="button" class="icon pr-none" title="No place" aria-label="No place">✕</button>' : ""}</span>`;
+  return `<div class="pr-line" title="${h(chosen ? placePath(chosen) : "No place")}">${html}</div>`;
+}
+
+// A place to choose, in a form: the line of buttons, with the choice in a hidden input (attrs:
+// its data-f or class), which says "change" as a select would.
+const placeField = (inv, value, attrs, opts = {}) => `<div class="place-pick" data-inv="${inv.id}" data-none="${opts.none !== false}" data-add="${opts.add !== false}">
+  <input type="hidden" ${attrs} value="${value ?? ""}">${placeRows(inv, value ?? null, opts)}</div>`;
+
+function setPlacePick(pick, id, { quiet = false } = {}) {
+  const input = $("input[type=hidden]", pick), inv = inventoryById(Number(pick.dataset.inv));
+  input.value = id ?? "";
+  $(".pr-line", pick).outerHTML = placeRows(inv, id ?? null, { none: pick.dataset.none === "true", add: pick.dataset.add === "true" });
+  if (id) save(`inventoryPlace${inv.id}`, String(id));
+  if (!quiet) input.dispatchEvent(new Event("change", { bubbles: true }));
+}
+
+// Chooses a place in an inventory, in a dialog (moving things, showing only what's in a place):
+// the line of buttons, a box to find one by name, and go (Move here, Show …). Resolves to its id,
+// null for no place, or undefined if nothing was chosen.
+function pickPlace(inv, current = null, { title = "Choose a place", none = true, add = true, go = "Choose" } = {}) {
   return new Promise((done) => {
     const dlg = document.createElement("dialog");
     dlg.className = "place-picker";
     let result;
-    const count = (id) => invItems(inv).filter((i) => i.location_id === id).length;
-    const row = ([id, , depth], q) => {
-      const l = locationById(id), n = count(id);
-      return `<li><button type="button" class="pp-place${id === current ? " on" : ""}" data-id="${id}" style="--depth: ${q ? 0 : depth}">
-        ${q ? placeLabel(id) : `${depth ? '<span class="pp-branch">└</span>' : ""}${h(l.name)}`}${n ? `<span class="pp-n">${n}</span>` : ""}</button></li>`;
-    };
-    const draw = (q = "") => {
-      const words = q.toLowerCase().split(/\s+/).filter(Boolean);
-      const places = placeOptions(inv).filter(([id]) => words.every((w) => placePath(id).toLowerCase().includes(w)));
-      $(".pp-list", dlg).innerHTML = (none && !q ? `<li><button type="button" class="pp-place${current == null ? " on" : ""}" data-id="">No place</button></li>` : "") +
-        (places.map((x) => row(x, q)).join("") || '<li class="muted">No place is called that.</li>');
-    };
     dlg.innerHTML = `<form method="dialog" class="dlg-head"><h2>${h(title)}</h2><button class="icon" aria-label="Close">✕</button></form>
-      <div class="pw-row"><input class="pp-find" placeholder="Find a place" aria-label="Find a place" autocomplete="off">
-        <button type="button" class="pp-scan">📷 Scan label</button></div>
+      ${placeField(inv, current, 'class="pp-value"', { none, add })}
+      <p class="muted small pp-path">${h(current ? placePath(current) : "No place")}</p>
+      <input class="pp-find" placeholder="Or find a place by name" aria-label="Find a place" autocomplete="off">
       <ul class="plain pp-list"></ul>
-      ${add ? '<p><button type="button" class="link pp-new">+ A new place…</button></p>' : ""}`;
+      <p class="pw-buttons"><button type="button" class="primary pp-go">${h(go)}</button></p>`;
     document.body.append(dlg);
-    draw();
+    const value = () => ($(".pp-value", dlg).value ? Number($(".pp-value", dlg).value) : null);
     const finish = (id) => { result = id; dlg.close(); };
-    dlg.addEventListener("input", (e) => { if (e.target.matches(".pp-find")) draw(e.target.value); });
-    dlg.addEventListener("click", async (e) => {
+    dlg.addEventListener("change", (e) => { if (e.target.matches(".pp-value")) $(".pp-path", dlg).textContent = value() ? placePath(value()) : "No place"; });
+    dlg.addEventListener("input", (e) => {
+      if (!e.target.matches(".pp-find")) return;
+      const typed = e.target.value.toLowerCase().trim(), words = typed.split(/\s+/).filter(Boolean);
+      // (The words together first: "unit 4" is Unit 4 and what's in it before every Shelf 4.)
+      const together = (id) => (placePath(id).toLowerCase().includes(typed) ? 0 : 1);
+      $(".pp-list", dlg).innerHTML = words.length ? placeOptions(inv).filter(([id]) => words.every((w) => placePath(id).toLowerCase().includes(w)))
+        .sort(([a], [b]) => together(a) - together(b)).slice(0, 12).map(([id]) => `<li><button type="button" class="pp-place" data-id="${id}">${placeLabel(id)}</button></li>`).join("")
+        || '<li class="muted">No place is called that.</li>' : "";
+    });
+    dlg.addEventListener("click", (e) => {
       const b = e.target.closest("button");
-      if (b?.matches(".pp-place")) return finish(b.dataset.id ? Number(b.dataset.id) : null);
-      if (b?.matches(".pp-new")) { const l = await newPlace(inv, current); if (l) finish(l.id); return; }
-      if (b?.matches(".pp-scan")) {
-        openScanner((code) => {
-          const m = code.match(/#location:(\d+)/), l = m && locationById(Number(m[1]));
-          if (!l || l.inventory_id !== inv.id) return m ? "That's a place in another inventory." : "That isn't a place's label: scan the QR code on the shelf or bin.";
-          finish(l.id);
-          return "stop";
-        }, "Scan the place's label");
-      }
+      if (b?.matches(".pp-place")) { setPlacePick($(".place-pick", dlg), Number(b.dataset.id)); $(".pp-find", dlg).value = ""; $(".pp-list", dlg).innerHTML = ""; }
+      else if (b?.matches(".pp-go")) finish(value());
     });
     dlg.addEventListener("close", () => { dlg.remove(); done(result); });
     dlg.showModal();
-    // (The chosen place in view, in a long list.)
-    $(".pp-place.on", dlg)?.scrollIntoView({ block: "center" });
   });
 }
 
+// The line's buttons, wherever it is: a place (again: up a level), +, 📷, ✕.
 document.addEventListener("click", async (e) => {
-  const b = e.target.closest(".scan-place, .place-choose");
+  const b = e.target.closest(".pr-btn, .pr-add, .pr-scan, .pr-none");
   const pick = b?.closest(".place-pick");
   if (!pick) return;
   e.preventDefault();
   const inv = inventoryById(Number(pick.dataset.inv)), input = $("input[type=hidden]", pick);
   const current = input.value ? Number(input.value) : null;
-  if (b.matches(".place-choose")) {
-    const id = await pickPlace(inv, current, { title: "Where it goes" });
-    if (id !== undefined && id !== current) setPlacePick(pick, id);
-    return;
+  if (b.matches(".pr-btn")) {
+    const id = Number(b.dataset.place);
+    if (id !== current) return setPlacePick(pick, id);
+    const up = locationById(id)?.parent_id ?? null;  // (chosen again: back up a level)
+    return up || pick.dataset.none === "true" ? setPlacePick(pick, up) : null;
+  }
+  if (b.matches(".pr-none")) return setPlacePick(pick, null);
+  if (b.matches(".pr-add")) {
+    const where = current ? placePath(current) : "";
+    const name = prompt(where ? `A new place inside “${where}” (e.g. Shelf 5, Drawer 2, Blue bin)` : "A new room (e.g. Storage room, Garage)",
+      nextPlaceName(inv, current))?.trim();
+    if (!name) return;
+    const l = await api("POST", "/locations", { inventory_id: inv.id, name, parent_id: current });
+    if (!l) return;
+    S.data.locations.push(l);
+    return setPlacePick(pick, l.id);
   }
   openScanner((code) => {
     const m = code.match(/#location:(\d+)/), l = m && locationById(Number(m[1]));
@@ -1312,13 +1385,11 @@ function openItem(id) {
       <button class="icon" aria-label="Close">✕</button></form>
     <p class="small">${p ? '<button type="button" class="link ii-product">Edit product (name, picture, barcodes, unit) …</button>' : ""}
       ${it.url ? ` · <a href="${h(it.url)}" target="_blank" rel="noopener noreferrer">Its page ↗</a>` : ""}</p>
-    <div class="two">
-      <label>${it.used_up ? "How many left" : "How many"}${shownUnit(it.unit) ? ` (${h(it.unit)})` : ""}
-        <span class="ii-stepper"><button type="button" class="ii-less" aria-label="One less">−</button>
-        <input type="number" data-f="quantity" min="0" step="any" inputmode="decimal" value="${fmtQty(it.quantity)}">
-        <button type="button" class="ii-more" aria-label="One more">+</button></span></label>
-      <label>Place ${placeField(inv, it.location_id, 'data-f="location_id"')}</label>
-    </div>
+    <div class="ii-count"><span class="ii-place-head" id="ii-count-head">${it.used_up ? "How many left" : "How many"}${shownUnit(it.unit) ? ` (${h(it.unit)})` : ""}</span>
+      <span class="ii-stepper"><button type="button" class="ii-less" aria-label="One less">−</button>
+        <input type="number" data-f="quantity" min="0" step="any" inputmode="decimal" value="${fmtQty(it.quantity)}" aria-labelledby="ii-count-head">
+        <button type="button" class="ii-more" aria-label="One more">+</button></span></div>
+    <div class="ii-place"><span class="ii-place-head">Place</span>${placeField(inv, it.location_id, 'data-f="location_id"')}</div>
     ${it.used_up ? `<div class="two">
       <label title="Below this, it goes on the shopping list">Keep at least <input type="number" data-f="keep_at_least" min="0" step="any" value="${it.keep_at_least ?? ""}" placeholder="none"></label>
       <label title="How many to buy back up to (else the minimum)">Buy back up to <input type="number" data-f="restock_to" min="0" step="any" value="${it.restock_to ?? ""}" placeholder="the minimum"></label>
@@ -1566,6 +1637,8 @@ function bindInventory() {
         return renderList();
       }
     }
+    // (A thing's picture opens it, as its name does.)
+    if (e.target.matches(".iv-row .iv-thumb")) return openItem(Number(e.target.closest(".iv-row").dataset.item));
     const b = e.target.closest("button");
     if (!b) return;
     const row = b.closest("[data-item]"), inv = currentInventory();
@@ -1581,7 +1654,7 @@ function bindInventory() {
     if (b.classList.contains("iv-sel-delete")) return deleteChosen();
     if (b.classList.contains("iv-look")) return openCounter("look");
     if (b.classList.contains("iv-place-filter")) {
-      const id = await pickPlace(inv, IV.place, { title: "Show only what's in", none: false, add: false });
+      const id = await pickPlace(inv, IV.place, { title: "Show only what's in", none: false, add: false, go: "Show" });
       if (id) { IV.place = id; renderList(); }
       return;
     }
@@ -1662,7 +1735,7 @@ async function changeChosen(changes) {
 
 async function moveChosen(inv) {
   const n = IV.sel.size;
-  const id = await pickPlace(inv, null, { title: `Move ${n} thing${n > 1 ? "s" : ""} to` });
+  const id = await pickPlace(inv, Number(load(`inventoryPlace${inv.id}`, "")) || null, { title: `Move ${n} thing${n > 1 ? "s" : ""} to`, go: "Move here" });
   if (id === undefined) return;
   if (!(await changeChosen({ location_id: id }))) return;
   IV.selecting = false;

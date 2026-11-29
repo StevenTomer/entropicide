@@ -242,6 +242,8 @@ function bindShopping() {
   list.addEventListener("click", async (e) => {
     const row = e.target.closest(".sh-row");
     if (row && e.target.matches(".sh-tick")) { e.preventDefault(); return gotShopping(row.dataset.sh); }
+    // (A product's picture opens it, as its name does.)
+    if (row && e.target.matches(".iv-thumb")) { const open = $(".sh-open", row); if (open) return open.click(); }
     const b = e.target.closest("button");
     if (!b) return;
     if (b.classList.contains("sh-go")) return setView("shopping");

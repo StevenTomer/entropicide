@@ -5,6 +5,13 @@ Settings → Troubleshooting.
 
 ## Unreleased
 
+- **Choosing a place is one line of buttons:** Room [Garage|Storage], Unit [1|2|3], Shelf [1|2|Top],
+  each level appearing as you tap, instead of the long tree. + adds the next one (“Shelf 5”).
+- Tapping a thing's picture in the Inventory list opens it, as its name does (and on the Shopping
+  list, a product's picture opens the product).
+- **Notes search finds plurals too** (“pretzels” finds a Pretzel recipe), as task search does.
+- The sidebar under Projects is now Shopping, Inventory, Notes, Journal, Timeline, Shared, Review,
+  Links, Logbook and Trash.
 - On the Shopping list, a product with a shop link has it right there (“walmart.com ↗”), and tapping
   a product's name opens its page. The Inventory list has both too (*Product*, and the shop link).
 - **Task search finds plurals too:** “pretzels” finds “Buy pretzel rods”, “dish” finds “Wash the

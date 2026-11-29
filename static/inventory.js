@@ -121,6 +121,9 @@ function renderInventory(el) {
   const items = invItems(inv);
   const mine = inv.user_id == null || inv.user_id === S.data.user.id;
   const low = items.filter(isLow).length, lent = items.filter((i) => i.lent_to).length;
+  // (Low is for things used up, Kept and Lent for things kept: each only where there are such.)
+  const usesUp = inv.kind !== "home" || items.some((i) => i.used_up), keeps = inv.kind === "home" || items.some((i) => !i.used_up);
+  if ((IV.filter === "low" && !usesUp) || (["kept", "lent"].includes(IV.filter) && !keeps)) IV.filter = "";
   const shown = shownItems(inv, items).sort((a, b) => natural(a.name, b.name));
   let html = `<div class="notes-bar">
     <div class="cat-chips" role="group" aria-label="Inventory">
@@ -147,13 +150,12 @@ function renderInventory(el) {
       <button type="button" class="link iv-products">Products (${(S.data.products || []).length})</button></span>
   </div>`}
   <div class="iv-filters">
-    ${[["", `All · ${items.length}`], ["low", `Low · ${low}`], ["kept", "Kept"], ["lent", `Lent · ${lent}`]]
-      .map(([f, label]) => `<button type="button" class="cat-chip${IV.filter === f ? " on" : ""}" data-filter="${f}">${label}</button>`).join("")}
-    <span class="iv-place-filter-wrap"><button type="button" class="cat-chip iv-place-filter${IV.place ? " on" : ""}" title="Only what's in a place">📍 ${IV.place ? placeLabel(IV.place) : "A place…"}</button>${IV.place
-      ? '<button type="button" class="icon iv-all-places" title="Every place" aria-label="Every place">✕</button>'
-      : '<button type="button" class="icon iv-place-scan" title="Scan a place\'s QR label to see what\'s there" aria-label="Scan a place\'s label">📷</button>'}</span>
+    ${[["", `All · ${items.length}`], usesUp && ["low", `Low · ${low}`], keeps && ["kept", "Kept"], keeps && ["lent", `Lent · ${lent}`]]
+      .filter(Boolean).map(([f, label]) => `<button type="button" class="cat-chip${IV.filter === f ? " on" : ""}" data-filter="${f}">${label}</button>`).join("")}
     <select class="iv-layout" aria-label="Order">${options([["places", "By place"], ["categories", "By category"], ["names", "A–Z"]], IV.layout)}</select>
-  </div>`;
+  </div>
+  ${(S.data.locations || []).some((l) => l.inventory_id === inv.id) ? `<div class="iv-place-line" title="Only what's in a place (and what's inside it)">
+    ${placeField(inv, IV.place, 'class="iv-place-value"', { none: true, add: false, remember: false })}</div>` : ""}`;
   // Groups (by place, category, or first letter), each with a heading; with many things, a bar
   // of them along the top, to jump to one.
   const groups = new Map();
@@ -170,7 +172,7 @@ function renderInventory(el) {
   const keys = [...groups.keys()].sort((a, b) => (a === "") - (b === "") || natural(a, b));
   const groupName = (k) => k || (IV.layout === "places" ? "No place" : "No category");
   const headed = IV.layout !== "names" || shown.length > JUMP_FROM;
-  if (shown.length > JUMP_FROM && keys.length > 1) {
+  if (shown.length > JUMP_FROM && keys.length > 1 && IV.layout !== "places") {
     html += `<nav class="iv-jump" aria-label="Jump to"><button type="button" class="icon" data-iv-jump="top" title="Back to the top" aria-label="Back to the top">↑</button>
       ${keys.map((k, i) => `<button type="button" class="cat-chip" data-iv-jump="${i}" title="${h(groupName(k))}">${h(IV.layout === "places" && k ? k.split(" › ").slice(-2).join(" › ") : groupName(k))}</button>`).join("")}</nav>`;
   }
@@ -423,14 +425,15 @@ function placeRows(inv, chosen, { none = true, add = true } = {}) {
 
 // A place to choose, in a form: the line of buttons, with the choice in a hidden input (attrs:
 // its data-f or class), which says "change" as a select would.
-const placeField = (inv, value, attrs, opts = {}) => `<div class="place-pick" data-inv="${inv.id}" data-none="${opts.none !== false}" data-add="${opts.add !== false}">
+const placeField = (inv, value, attrs, opts = {}) => `<div class="place-pick" data-inv="${inv.id}" data-none="${opts.none !== false}" data-add="${opts.add !== false}"
+  data-remember="${opts.remember !== false}">
   <input type="hidden" ${attrs} value="${value ?? ""}">${placeRows(inv, value ?? null, opts)}</div>`;
 
 function setPlacePick(pick, id, { quiet = false } = {}) {
   const input = $("input[type=hidden]", pick), inv = inventoryById(Number(pick.dataset.inv));
   input.value = id ?? "";
   $(".pr-line", pick).outerHTML = placeRows(inv, id ?? null, { none: pick.dataset.none === "true", add: pick.dataset.add === "true" });
-  if (id) save(`inventoryPlace${inv.id}`, String(id));
+  if (id && pick.dataset.remember !== "false") save(`inventoryPlace${inv.id}`, String(id));  // (the last place used, for what's added next)
   if (!quiet) input.dispatchEvent(new Event("change", { bubbles: true }));
 }
 
@@ -1653,19 +1656,6 @@ function bindInventory() {
     if (b.classList.contains("iv-sel-move")) return moveChosen(inv);
     if (b.classList.contains("iv-sel-delete")) return deleteChosen();
     if (b.classList.contains("iv-look")) return openCounter("look");
-    if (b.classList.contains("iv-place-filter")) {
-      const id = await pickPlace(inv, IV.place, { title: "Show only what's in", none: false, add: false, go: "Show" });
-      if (id) { IV.place = id; renderList(); }
-      return;
-    }
-    if (b.classList.contains("iv-place-scan")) {
-      return openScanner((code) => {
-        const m = code.match(/#location:(\d+)/), l = m && locationById(Number(m[1]));
-        if (!l) return m ? "That place isn't in an inventory you can see." : "That isn't a place's label: scan the QR code on the shelf or bin.";
-        showPlace(l.id);
-        return "stop";
-      }, "Scan a place's label");
-    }
     if (b.classList.contains("iv-start")) return newInventory(b.dataset.kind);
     if (b.dataset.inventory) { IV.inv = Number(b.dataset.inventory); IV.place = null; IV.selecting = false; IV.sel.clear(); save("inventory", b.dataset.inventory); return renderList(); }
     if (b.classList.contains("iv-new")) {
@@ -1675,7 +1665,6 @@ function bindInventory() {
     if (b.classList.contains("iv-use")) return openCounter("use");
     if (b.classList.contains("iv-products")) return openProducts();
     if (b.dataset.filter !== undefined && b.closest(".iv-filters")) { IV.filter = b.dataset.filter; save("inventoryFilter", IV.filter); return renderList(); }
-    if (b.classList.contains("iv-all-places")) { IV.place = null; return renderList(); }
     if (b.classList.contains("iv-places")) return openPlaces();
     if (b.classList.contains("iv-labels")) return printLabels(placeOptions(inv).map(([x]) => x));
     if (b.classList.contains("iv-icon")) return chooseIcon("inventories", inv);
@@ -1701,6 +1690,8 @@ function bindInventory() {
     if (S.view !== "inventory") return;
     const t = e.target, inv = currentInventory();
     if (t.matches(".iv-layout")) { IV.layout = t.value; save("inventoryLayout", t.value); renderList(); }
+    // (The line of places along the top: only what's in the one chosen.)
+    else if (t.matches(".iv-place-value")) { IV.place = Number(t.value) || null; renderList(); }
     else if (t.matches(".iv-shoplist")) {
       if (await api("PATCH", `/inventories/${inv.id}`, { shopping_list_id: Number(t.value) })) {
         await refresh();

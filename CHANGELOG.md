@@ -5,6 +5,11 @@ Settings → Troubleshooting.
 
 ## Unreleased
 
+- **The Inventory page's place filter is the line of places** (Room, Unit, Shelf …), in place of
+  the long scrolling bar of every place and the 📍 button, which was hard to read in the dark theme.
+- The filters show only what applies to an inventory: Low where things are used up, Kept and Lent
+  where things are kept.
+- ⚡ on the Shopping list is easier to see in the light theme (off, grey; on, in an amber box).
 - **Choosing a place is one line of buttons:** Room [Garage|Storage], Unit [1|2|3], Shelf [1|2|Top],
   each level appearing as you tap, instead of the long tree. + adds the next one (“Shelf 5”).
 - Tapping a thing's picture in the Inventory list opens it, as its name does (and on the Shopping

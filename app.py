@@ -2256,14 +2256,14 @@ def delete_product(product_id):
 
 
 PRODUCT_IMAGE_MAX = 5 * 1024 * 1024
-PRODUCT_IMAGE_TYPES = {"image/png", "image/jpeg", "image/gif", "image/webp"}  # (no SVG: it's shown plainly)
+PRODUCT_IMAGE_TYPES = {"image/png", "image/jpeg", "image/gif", "image/webp", "image/avif"}  # (no SVG: it's shown plainly)
 
 
 def set_picture(product_id, data, mime):
     if len(data) > PRODUCT_IMAGE_MAX:
         raise ValueError("A product's picture can be up to 5 MB.")
     if mime not in PRODUCT_IMAGE_TYPES:
-        raise ValueError("A product's picture is a photo (JPEG, PNG, GIF or WebP).")
+        raise ValueError("A product's picture is a photo (JPEG, PNG, GIF, WebP or AVIF).")
     conn = db.get_db()
     conn.execute("UPDATE products SET image_blob_id = ?, image_mime = ?, updated_at = datetime('now') WHERE id = ?",
                  (db.put_blob(conn, data), mime, product_id))
@@ -3274,7 +3274,7 @@ USER_FILES_MAX = 1024 * 1024 * 1024
 # Shown in the browser; anything else is downloaded, so a file can't run as part of the site.
 # (SVGs, drawings among them, are shown sandboxed: get_attachment's Content-Security-Policy
 # keeps any script in one from running.)
-IMAGE_TYPES = {"image/png", "image/jpeg", "image/gif", "image/webp", "image/svg+xml"}
+IMAGE_TYPES = {"image/png", "image/jpeg", "image/gif", "image/webp", "image/avif", "image/svg+xml"}
 INLINE_TYPES = IMAGE_TYPES | {"application/pdf", "text/plain"}
 
 

@@ -161,6 +161,10 @@ def test_products_are_what_items_are(app, pantry):
                  headers=H, content_type="multipart/form-data")
     assert r.status_code == 200 and r.get_json()["image"].startswith("/api/products/")
     assert ann.get(r.get_json()["image"]).get_data() == b"\x89PNG fake"
+    # (AVIF too.)
+    r = ann.post(f"/api/products/{p['id']}/image", data={"file": (io.BytesIO(b"avif bytes"), "soup.avif")},
+                 headers=H, content_type="multipart/form-data")
+    assert r.status_code == 200 and ann.get(r.get_json()["image"]).mimetype == "image/avif"
     assert ann.post(f"/api/products/{p['id']}/image", data={"file": (io.BytesIO(b"<svg/>"), "x.svg")},
                     headers=H, content_type="multipart/form-data").status_code == 400
     # Not deleted while something's of it; its picture's bytes go with it.

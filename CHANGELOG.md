@@ -5,6 +5,7 @@ Settings → Troubleshooting.
 
 ## Unreleased
 
+- **AVIF pictures** can be a product's picture, and are shown like other pictures when attached.
 - **The Inventory page's place filter is the line of places** (Room, Unit, Shelf …), in place of
   the long scrolling bar of every place and the 📍 button, which was hard to read in the dark theme.
 - The filters show only what applies to an inventory: Low where things are used up, Kept and Lent

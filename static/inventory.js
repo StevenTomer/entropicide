@@ -241,7 +241,6 @@ function shownItems(inv, items) {
 function itemRow(it, withPlace) {
   const pic = pictureOf(it);
   const meta = [
-    it.brand ? `<span class="iv-brand">${h(it.brand)}</span>` : "",
     withPlace && it.location_id ? `<span>${h(placePath(it.location_id))}</span>` : "",
     !withPlace && it.category && IV.layout !== "categories" ? `<span>${h(it.category)}</span>` : "",
     it.lent_to ? `<span class="iv-lent">Lent to ${h(it.lent_to)}${it.lent_on ? `, ${h(fmtDate(it.lent_on))}` : ""}</span>` : "",
@@ -261,7 +260,7 @@ function itemRow(it, withPlace) {
   return `<div class="iv-row${isLow(it) ? " low" : ""}${chosen ? " chosen" : ""}" data-item="${it.id}">
     ${IV.selecting ? `<input type="checkbox" class="iv-check" ${chosen ? "checked" : ""} aria-label="Choose ${h(it.name)}">` : ""}
     ${pic ? `<img class="iv-thumb" src="${h(pic)}" alt="" loading="lazy">` : '<span class="iv-thumb"></span>'}
-    <div class="row-body"><button type="button" class="link iv-open">${h(it.name)}</button>${meta ? `<div class="meta">${meta}</div>` : ""}</div>
+    <div class="row-body"><button type="button" class="link iv-open">${it.brand ? `<span class="iv-brand">${h(it.brand)}</span> ` : ""}${h(it.name)}</button>${meta ? `<div class="meta">${meta}</div>` : ""}</div>
     ${IV.selecting ? "" : count}
   </div>`;
 }

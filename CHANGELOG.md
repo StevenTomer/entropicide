@@ -5,6 +5,9 @@ Settings → Troubleshooting.
 
 ## Unreleased
 
+- The logo at the top left is a link to Entropicide: hold it (or right-click it) to open Entropicide
+  in another window. A plain tap goes to Focus.
+- In the Inventory list, a thing's brand comes before its name (Progresso Beef & Vegetable Soup), not under it.
 - **AVIF pictures** can be a product's picture, and are shown like other pictures when attached.
 - **The Inventory page's place filter is the line of places** (Room, Unit, Shelf …), in place of
   the long scrolling bar of every place and the 📍 button, which was hard to read in the dark theme.

@@ -28,8 +28,8 @@
   <div id="app">
     <aside id="sidebar">
       <div class="sidebar-head">
-        <span class="brand"><img class="brand-logo" src="{{ url_for('static', filename='icons/logo-name.svg') }}"
-          alt="Entropicide" width="160" height="100"></span>
+        <a class="brand" href="{{ url_for('index') }}" title="Entropicide (hold it, or right-click, to open another window)"><img
+          class="brand-logo" src="{{ url_for('static', filename='icons/logo-name.svg') }}" alt="Entropicide" width="160" height="100"></a>
         <div id="area-filter">
           <button type="button" id="area-btn" aria-haspopup="true" aria-expanded="false" title="Areas shown"></button>
           <div id="area-menu" role="group" aria-label="Areas shown" hidden></div>

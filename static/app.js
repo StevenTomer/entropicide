@@ -5763,6 +5763,13 @@ function bind() {
   });
 
   $("#menu-btn").addEventListener("click", () => document.body.classList.toggle("nav-open"));
+  // The logo is a link to Entropicide, so holding it (or right-click, Ctrl- or middle-click)
+  // opens another window of it; a plain click just goes to Focus, without loading it again.
+  $(".brand").addEventListener("click", (e) => {
+    if (e.button !== 0 || e.ctrlKey || e.metaKey || e.shiftKey || e.altKey) return;
+    e.preventDefault();
+    setView("focus");
+  });
   $("#main").addEventListener("click", (e) => {
     if (!e.target.closest("#menu-btn")) document.body.classList.remove("nav-open");
   });

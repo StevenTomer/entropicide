@@ -357,18 +357,39 @@ function placeLabel(id) {
 
 const capitalized = (w) => w.charAt(0).toUpperCase() + w.slice(1);
 
+// What the line chooses from: a tree of { id, name, parent_id }. An inventory's places (here),
+// or the file cabinet's drawers and folders (cabinet.js folderSource): what it's called at the
+// top, how its paths read, how a new one is made, and whether a label can be scanned.
+function placeSource(inv) {
+  return {
+    key: `inv:${inv.id}`, nodes: (S.data.locations || []).filter((l) => l.inventory_id === inv.id), byId: locationById,
+    path: placePath, top: "Room", topText: roomText, none: "No place", scan: true, remember: `inventoryPlace${inv.id}`,
+    empty: "No places yet: + adds one (a room, to begin with).",
+    addTitle: (chosen) => (chosen ? "A new place inside this one" : "A new room"),
+    addPrompt: (where) => (where ? `A new place inside “${where}” (e.g. Shelf 5, Drawer 2, Blue bin)` : "A new room (e.g. Storage room, Garage)"),
+    async add(name, parent) {
+      const l = await api("POST", "/locations", { inventory_id: inv.id, name, parent_id: parent });
+      if (l) S.data.locations.push(l);
+      return l;
+    },
+  };
+}
+const sourceFor = (key) => (key === "cabinet" ? folderSource() : placeSource(inventoryById(Number(key.slice(4)))));
+const asSource = (x) => (x.nodes ? x : placeSource(x));
+
 // A room's button: its name without the word "room" ("Living room": Living; "Bedroom" stays).
 function roomText(name) {
   const short = name.replace(/\s*\broom\b\s*/i, " ").trim();
   return short && !/^\d+$/.test(short) ? short : name;
 }
 
-// A level's label and buttons ([{id, text}]), from its places (top: the rooms).
-function placeLevel(places, top) {
+// A level's label and buttons ([{id, text}]), from its places (top: the rooms, or drawers).
+function placeLevel(places, top, src = null) {
   const sorted = [...places].sort((a, b) => natural(a.name, b.name));
-  if (top) return { label: "Room", buttons: sorted.map((l) => ({ id: l.id, text: roomText(l.name) })) };
+  if (top) return { label: src?.top || "Room", buttons: sorted.map((l) => ({ id: l.id, text: (src?.topText || roomText)(l.name) })) };
   // The level's word: the most common last word before a number ("Shelving unit 3": unit).
-  const numbered = sorted.map((l) => [l, l.name.match(/^(.*?)\s*(\d+[a-z]?)$/i)]);
+  // (A year, "2025", is a folder's whole name, not a number of a level: it's kept whole.)
+  const numbered = sorted.map((l) => [l, /^\d{4}$/.test(l.name) ? null : l.name.match(/^(.*?)\s*(\d+[a-z]?)$/i)]);
   const counts = new Map();
   for (const [, m] of numbered) {
     const word = m?.[1].trim().split(/\s+/).at(-1)?.toLowerCase();
@@ -384,13 +405,13 @@ function placeLevel(places, top) {
       extra.push({ id: l.id, text: capitalized(l.name.replace(new RegExp(`\\s*\\b${word}\\b\\s*`, "i"), " ").trim()) });
     } else own.push({ id: l.id, text: l.name });
   }
-  return { label: word ? capitalized(word) : "In", buttons: [...own, ...nums, ...extra] };
+  return { label: word ? capitalized(word) : src?.inLabel || "In", buttons: [...own, ...nums, ...extra] };
 }
 
 // The name offered for a new place inside parent (null: a room): the next number of its level
 // ("Shelf 5" after Shelf 4), else nothing.
-function nextPlaceName(inv, parent) {
-  const kids = (S.data.locations || []).filter((l) => l.inventory_id === inv.id && (l.parent_id ?? null) === parent);
+function nextPlaceName(src, parent) {
+  const kids = asSource(src).nodes.filter((l) => (l.parent_id ?? null) === parent);
   let best = null;
   for (const l of kids) {
     const m = l.name.match(/^(.*?)\s*(\d+)$/);
@@ -399,69 +420,75 @@ function nextPlaceName(inv, parent) {
   return best ? `${best[0]} ${best[1] + 1}`.trim() : "";
 }
 
-// The line of buttons for chosen (a place's id, or null), in inventory inv.
-function placeRows(inv, chosen, { none = true, add = true } = {}) {
-  const places = (S.data.locations || []).filter((l) => l.inventory_id === inv.id);
+// The line of buttons for chosen (an id, or null), from a source (or an inventory's places).
+function placeRows(source, chosen, { none = true, add = true } = {}) {
+  const src = asSource(source), places = src.nodes;
   const chain = [];
-  for (let l = locationById(chosen); l && !chain.includes(l.id); l = locationById(l.parent_id)) chain.unshift(l.id);
+  for (let l = src.byId(chosen); l && !chain.includes(l.id); l = src.byId(l.parent_id)) chain.unshift(l.id);
   const levels = [{ parent: null, on: chain[0] }];
   chain.forEach((id, k) => levels.push({ parent: id, on: chain[k + 1] }));
   let html = "";
   levels.forEach(({ parent, on }, k) => {
     const kids = places.filter((l) => (l.parent_id ?? null) === parent);
     if (!kids.length) return;
-    const level = placeLevel(kids, k === 0);
+    const level = placeLevel(kids, k === 0, src);
     html += `<span class="pr-level"><span class="pr-label">${h(level.label)}</span><span class="pr-seg" role="group" aria-label="${h(level.label)}">${
       level.buttons.map((b) => `<button type="button" class="pr-btn${b.id === on ? " on" : ""}" data-place="${b.id}"
-        aria-pressed="${b.id === on}" title="${h(placePath(b.id))}">${h(b.text)}</button>`).join("")}</span></span>`;
+        aria-pressed="${b.id === on}" title="${h(src.path(b.id))}">${h(b.text)}</button>`).join("")}</span></span>`;
   });
-  if (!places.length) html += '<span class="muted small">No places yet: + adds one (a room, to begin with).</span>';
-  html += `<span class="pr-tools">${add ? `<button type="button" class="icon pr-add" title="${chosen ? "A new place inside this one" : "A new room"}" aria-label="A new place">+</button>` : ""}
-    <button type="button" class="icon pr-scan" title="Scan the place's QR label" aria-label="Scan the place's label">📷</button>
-    ${none && chosen ? '<button type="button" class="icon pr-none" title="No place" aria-label="No place">✕</button>' : ""}</span>`;
-  return `<div class="pr-line" title="${h(chosen ? placePath(chosen) : "No place")}">${html}</div>`;
+  if (!places.length) html += `<span class="muted small">${h(src.empty)}</span>`;
+  html += `<span class="pr-tools">${add ? `<button type="button" class="icon pr-add" title="${h(src.addTitle(chosen))}" aria-label="${h(src.addTitle(chosen))}">+</button>` : ""}
+    ${src.scan ? '<button type="button" class="icon pr-scan" title="Scan the place\'s QR label" aria-label="Scan the place\'s label">📷</button>' : ""}
+    ${none && chosen ? `<button type="button" class="icon pr-none" title="${h(src.none)}" aria-label="${h(src.none)}">✕</button>` : ""}</span>`;
+  return `<div class="pr-line" title="${h(chosen ? src.path(chosen) : src.none)}">${html}</div>`;
 }
 
 // A place to choose, in a form: the line of buttons, with the choice in a hidden input (attrs:
 // its data-f or class), which says "change" as a select would.
-const placeField = (inv, value, attrs, opts = {}) => `<div class="place-pick" data-inv="${inv.id}" data-none="${opts.none !== false}" data-add="${opts.add !== false}"
-  data-remember="${opts.remember !== false}">
-  <input type="hidden" ${attrs} value="${value ?? ""}">${placeRows(inv, value ?? null, opts)}</div>`;
+const placeField = (source, value, attrs, opts = {}) => `<div class="place-pick" data-src="${asSource(source).key}" data-none="${opts.none !== false}"
+  data-add="${opts.add !== false}" data-remember="${opts.remember !== false}">
+  <input type="hidden" ${attrs} value="${value ?? ""}">${placeRows(source, value ?? null, opts)}</div>`;
 
 function setPlacePick(pick, id, { quiet = false } = {}) {
-  const input = $("input[type=hidden]", pick), inv = inventoryById(Number(pick.dataset.inv));
+  const input = $("input[type=hidden]", pick), src = sourceFor(pick.dataset.src);
   input.value = id ?? "";
-  $(".pr-line", pick).outerHTML = placeRows(inv, id ?? null, { none: pick.dataset.none === "true", add: pick.dataset.add === "true" });
-  if (id && pick.dataset.remember !== "false") save(`inventoryPlace${inv.id}`, String(id));  // (the last place used, for what's added next)
+  $(".pr-line", pick).outerHTML = placeRows(src, id ?? null, { none: pick.dataset.none === "true", add: pick.dataset.add === "true" });
+  if (id && src.remember && pick.dataset.remember !== "false") save(src.remember, String(id));  // (the last place used, for what's added next)
   if (!quiet) input.dispatchEvent(new Event("change", { bubbles: true }));
 }
 
 // Chooses a place in an inventory, in a dialog (moving things, showing only what's in a place):
 // the line of buttons, a box to find one by name, and go (Move here, Show …). Resolves to its id,
 // null for no place, or undefined if nothing was chosen.
-function pickPlace(inv, current = null, { title = "Choose a place", none = true, add = true, go = "Choose" } = {}) {
+function pickPlace(source, current = null, { title = "Choose a place", none = true, add = true, go = "Choose", find = "Or find a place by name" } = {}) {
+  const src = asSource(source);
+  const label = (id) => {  // (where it is, muted, then itself)
+    const parts = src.path(id).split(" › ");
+    return (parts.length > 1 ? `<span class="muted">${h(parts.slice(0, -1).join(" › "))} › </span>` : "") + `<b>${h(parts.at(-1))}</b>`;
+  };
   return new Promise((done) => {
     const dlg = document.createElement("dialog");
     dlg.className = "place-picker";
     let result;
     dlg.innerHTML = `<form method="dialog" class="dlg-head"><h2>${h(title)}</h2><button class="icon" aria-label="Close">✕</button></form>
-      ${placeField(inv, current, 'class="pp-value"', { none, add })}
-      <p class="muted small pp-path">${h(current ? placePath(current) : "No place")}</p>
-      <input class="pp-find" placeholder="Or find a place by name" aria-label="Find a place" autocomplete="off">
+      ${placeField(src, current, 'class="pp-value"', { none, add })}
+      <p class="muted small pp-path">${h(current ? src.path(current) : src.none)}</p>
+      <input class="pp-find" placeholder="${h(find)}" aria-label="${h(find)}" autocomplete="off">
       <ul class="plain pp-list"></ul>
       <p class="pw-buttons"><button type="button" class="primary pp-go">${h(go)}</button></p>`;
     document.body.append(dlg);
     const value = () => ($(".pp-value", dlg).value ? Number($(".pp-value", dlg).value) : null);
     const finish = (id) => { result = id; dlg.close(); };
-    dlg.addEventListener("change", (e) => { if (e.target.matches(".pp-value")) $(".pp-path", dlg).textContent = value() ? placePath(value()) : "No place"; });
+    dlg.addEventListener("change", (e) => { if (e.target.matches(".pp-value")) $(".pp-path", dlg).textContent = value() ? src.path(value()) : src.none; });
     dlg.addEventListener("input", (e) => {
       if (!e.target.matches(".pp-find")) return;
       const typed = e.target.value.toLowerCase().trim(), words = typed.split(/\s+/).filter(Boolean);
       // (The words together first: "unit 4" is Unit 4 and what's in it before every Shelf 4.)
-      const together = (id) => (placePath(id).toLowerCase().includes(typed) ? 0 : 1);
-      $(".pp-list", dlg).innerHTML = words.length ? placeOptions(inv).filter(([id]) => words.every((w) => placePath(id).toLowerCase().includes(w)))
-        .sort(([a], [b]) => together(a) - together(b)).slice(0, 12).map(([id]) => `<li><button type="button" class="pp-place" data-id="${id}">${placeLabel(id)}</button></li>`).join("")
-        || '<li class="muted">No place is called that.</li>' : "";
+      const together = (id) => (src.path(id).toLowerCase().includes(typed) ? 0 : 1);
+      $(".pp-list", dlg).innerHTML = words.length ? src.nodes.map((l) => l.id).filter((id) => words.every((w) => src.path(id).toLowerCase().includes(w)))
+        .sort((a, b) => together(a) - together(b) || natural(src.path(a), src.path(b))).slice(0, 12)
+        .map((id) => `<li><button type="button" class="pp-place" data-id="${id}">${label(id)}</button></li>`).join("")
+        || '<li class="muted">Nothing is called that.</li>' : "";
     });
     dlg.addEventListener("click", (e) => {
       const b = e.target.closest("button");
@@ -479,25 +506,23 @@ document.addEventListener("click", async (e) => {
   const pick = b?.closest(".place-pick");
   if (!pick) return;
   e.preventDefault();
-  const inv = inventoryById(Number(pick.dataset.inv)), input = $("input[type=hidden]", pick);
+  const src = sourceFor(pick.dataset.src), input = $("input[type=hidden]", pick);
+  const inv = pick.dataset.src.startsWith("inv:") && inventoryById(Number(pick.dataset.src.slice(4)));
   const current = input.value ? Number(input.value) : null;
   if (b.matches(".pr-btn")) {
     const id = Number(b.dataset.place);
     if (id !== current) return setPlacePick(pick, id);
-    const up = locationById(id)?.parent_id ?? null;  // (chosen again: back up a level)
+    const up = src.byId(id)?.parent_id ?? null;  // (chosen again: back up a level)
     return up || pick.dataset.none === "true" ? setPlacePick(pick, up) : null;
   }
   if (b.matches(".pr-none")) return setPlacePick(pick, null);
   if (b.matches(".pr-add")) {
-    const where = current ? placePath(current) : "";
-    const name = prompt(where ? `A new place inside “${where}” (e.g. Shelf 5, Drawer 2, Blue bin)` : "A new room (e.g. Storage room, Garage)",
-      nextPlaceName(inv, current))?.trim();
+    const name = prompt(src.addPrompt(current ? src.path(current) : ""), nextPlaceName(src, current))?.trim();
     if (!name) return;
-    const l = await api("POST", "/locations", { inventory_id: inv.id, name, parent_id: current });
-    if (!l) return;
-    S.data.locations.push(l);
-    return setPlacePick(pick, l.id);
+    const l = await src.add(name, current);
+    return l ? setPlacePick(pick, l.id) : null;
   }
+  if (!inv) return;
   openScanner((code) => {
     const m = code.match(/#location:(\d+)/), l = m && locationById(Number(m[1]));
     if (!l || l.inventory_id !== inv.id) return m ? "That's a place in another inventory." : "That isn't a place's label: scan the QR code on the shelf or bin.";

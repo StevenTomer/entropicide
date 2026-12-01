@@ -136,6 +136,15 @@ venv/bin/python manage.py create-user me --admin      # uses ./data/entropicide.
   ⚡ is `products.critical` or an entry's `critical`; critical things are in Focus
   (`shoppingFocusHtml`). Each user gets a first list ("Shopping") when /api/data is first read.
   `PRAGMA user_version` 5 retired the old "Shopping: …" projects and "Buy …" tasks.
+- **File cabinet** (`static/cabinet.js`): papers are a fifth document kind (`papers` view,
+  `paper_data`; `db.allow_kinds` rebuilds `documents`' kind CHECK when one's new). Drawers and
+  folders are `cabinet_folders` (a drawer has no parent; every folder in a drawer has its group_id,
+  kept so by app.py). What's filed is `folder_links` (folder, document): papers, notes and journal
+  entries, several folders each, like hard links. A paper is seen by its owner or through a folder
+  shared with you (`paper_row`, used by `owned("papers")`), not by `documents.group_id`; links are
+  sent only for folders you see (`folders_of`). `renew_check` keeps one "Renew: …" task; scans are
+  JPEG pages made into a PDF by hand (`pdf_of_jpegs`). The folder line is inventory.js's picker,
+  given `folderSource()` instead of an inventory's places (`placeSource`).
 - Attachments are blobs in the database (deduplicated by sha256), so the DB file is the
   whole backup. Each is on one document; a picture placed in a text is `<img data-file="id">`,
   and the browser adds the `src` (`showBody`).

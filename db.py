@@ -164,6 +164,25 @@ KINDS = {
             ("product_id", "INTEGER REFERENCES products(id) ON DELETE SET NULL"),
         ],
     },
+    # A paper in the file cabinet: a document kept (a policy, a tax return, a manual), with its
+    # files (attachments), filed in one or more folders (folder_links).
+    "paper": {
+        "view": "papers", "table": "paper_data",
+        "document": {"title": "title", "notes": "body", "area_id": "area_id", "created_at": "created_at",
+                     "updated_at": "updated_at", "deleted_at": "deleted_at", "waypoint": "waypoint",
+                     "group_id": "group_id"},
+        "columns": [
+            # the date on it, and who it's from (the insurer, the IRS, a doctor)
+            ("doc_date", "TEXT"),
+            ("from_whom", "TEXT NOT NULL DEFAULT ''"),
+            # when it renews or runs out, a reminder task that many days before, and that task
+            ("renews_on", "TEXT"),
+            ("remind_days", "INTEGER NOT NULL DEFAULT 30"),
+            ("renew_task_id", "INTEGER REFERENCES task_data(id) ON DELETE SET NULL"),
+            # after this it can be shredded
+            ("keep_until", "TEXT"),
+        ],
+    },
 }
 VIEW_KINDS = {k["view"]: kind for kind, k in KINDS.items()}
 
@@ -368,6 +387,27 @@ CREATE TABLE IF NOT EXISTS shopping_entries (
     created_at   TEXT NOT NULL DEFAULT (datetime('now'))
 );
 
+-- The file cabinet's drawers (folders with no parent) and the folders in them, nested. A
+-- drawer's group_id shares it, and every folder in it has the same group_id (kept so by app.py).
+CREATE TABLE IF NOT EXISTS cabinet_folders (
+    id         INTEGER PRIMARY KEY,
+    user_id    INTEGER NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+    group_id   INTEGER REFERENCES user_groups(id) ON DELETE SET NULL,
+    parent_id  INTEGER REFERENCES cabinet_folders(id) ON DELETE CASCADE,
+    name       TEXT NOT NULL,
+    icon       TEXT NOT NULL DEFAULT '',
+    position   REAL NOT NULL DEFAULT 0,
+    created_at TEXT NOT NULL DEFAULT (datetime('now'))
+);
+
+-- What's filed in a folder, as links (a paper, note or journal entry can be in several, as a
+-- file can have several hard links): one document, filed in each folder linked to it.
+CREATE TABLE IF NOT EXISTS folder_links (
+    folder_id   INTEGER NOT NULL REFERENCES cabinet_folders(id) ON DELETE CASCADE,
+    document_id INTEGER NOT NULL REFERENCES documents(id) ON DELETE CASCADE,
+    PRIMARY KEY (folder_id, document_id)
+);
+
 -- Barcodes (UPC, EAN, …) of products: a product can have several (sizes, packaging); a code
 -- means one product in its maker's catalog.
 CREATE TABLE IF NOT EXISTS product_codes (
@@ -413,7 +453,7 @@ CREATE TABLE IF NOT EXISTS links (
 CREATE TABLE IF NOT EXISTS documents (
     id         INTEGER PRIMARY KEY,
     user_id    INTEGER NOT NULL REFERENCES users(id) ON DELETE CASCADE,
-    kind       TEXT NOT NULL CHECK (kind IN ('task', 'project', 'note', 'item')),
+    kind       TEXT NOT NULL CHECK (kind IN ('task', 'project', 'note', 'item', 'paper')),
     title      TEXT NOT NULL DEFAULT '',
     -- a task's or project's notes (as typed), or a note's formatted text (HTML, richtext.py)
     body       TEXT NOT NULL DEFAULT '',
@@ -638,6 +678,8 @@ CREATE TRIGGER IF NOT EXISTS shared_inventory AFTER UPDATE ON inventories
     UPDATE user_groups SET changed_at = strftime('%Y-%m-%d %H:%M:%f', 'now') WHERE id IN (NEW.group_id, OLD.group_id);
 END;
 CREATE INDEX IF NOT EXISTS product_codes_product ON product_codes(product_id);
+CREATE INDEX IF NOT EXISTS folder_links_document ON folder_links(document_id);
+CREATE INDEX IF NOT EXISTS cabinet_folders_parent ON cabinet_folders(parent_id);
 CREATE INDEX IF NOT EXISTS item_data_product ON item_data(product_id);
 CREATE TRIGGER IF NOT EXISTS shared_journal AFTER UPDATE ON journals
         WHEN NEW.group_id IS NOT NULL OR OLD.group_id IS NOT NULL BEGIN
@@ -1090,26 +1132,28 @@ def retire_buy_tasks(conn):
     conn.commit()
 
 
-def allow_items(conn):
-    """Once: documents could only be tasks, projects and notes (a CHECK, which SQLite can't
-    change in place), so the table is made again allowing items, and everything copied over.
-    Before the views are made (they're dropped here, and made again after)."""
+def allow_kinds(conn):
+    """When a kind of document is new (items, then papers): documents' CHECK of its kinds can't
+    be changed in place in SQLite, so the table is made again allowing every kind in KINDS, and
+    everything copied over. Before the views are made (they're dropped here, and made again after)."""
     sql = conn.execute("SELECT sql FROM sqlite_master WHERE type = 'table' AND name = 'documents'").fetchone()[0]
-    if "'item'" in sql:
+    if all(f"'{kind}'" in sql for kind in KINDS):
         return
+    allowed = ", ".join(f"'{kind}'" for kind in KINDS)
     conn.commit()
     conn.execute("PRAGMA foreign_keys = OFF")  # (nothing may cascade from the old table going)
     try:
         for kind in KINDS.values():
             conn.execute(f"DROP VIEW IF EXISTS {kind['view']}")
-        conn.execute(sql.replace("CREATE TABLE documents", "CREATE TABLE documents_new", 1)
-                     .replace("'note')", "'note', 'item')", 1))
+        # (Its name is quoted, "documents", once the table has been renamed into place before.)
+        new = re.sub(r'CREATE TABLE\s+"?documents"?', "CREATE TABLE documents_new", sql, count=1)
+        conn.execute(re.sub(r"kind IN \([^)]*\)", f"kind IN ({allowed})", new, count=1))
         conn.execute("INSERT INTO documents_new SELECT * FROM documents")
         conn.execute("DROP TABLE documents")
         conn.execute("ALTER TABLE documents_new RENAME TO documents")
         problems = conn.execute("PRAGMA foreign_key_check").fetchall()
         if problems:
-            raise RuntimeError(f"Allowing items left {len(problems)} broken references, e.g. {tuple(problems[0])}.")
+            raise RuntimeError(f"Allowing new kinds left {len(problems)} broken references, e.g. {tuple(problems[0])}.")
         conn.commit()
     except BaseException:
         conn.rollback()
@@ -1177,7 +1221,7 @@ def init_db(path):
     conn = connect(path)
     conn.executescript(SCHEMA)
     migrate(conn)
-    allow_items(conn)
+    allow_kinds(conn)
     conn.executescript(VIEWS)
     items_to_products(conn)
     conn.executescript(INDEXES)

@@ -1043,6 +1043,7 @@ async function refresh() {
     S.extraProjects = tr.projects;
     S.extraNotes = tr.notes || [];
     S.extraItems = tr.items || [];
+    S.extraPapers = tr.papers || [];
   }
   render();
 }
@@ -1119,7 +1120,7 @@ function setAreas(ids) {
 
 function navItem(view, label, count, extraClass = "") {
   const active = S.view === view ? " active" : "";
-  return `<a href="#" class="nav-item${active} ${extraClass}" data-view="${h(view)}"${["recurring", "all", "calendar", "links", "notes", "journal", "timeline", "review", "shared", "inventory", "shopping"].includes(view) ? "" : ` data-drop="${h(view)}"`}>
+  return `<a href="#" class="nav-item${active} ${extraClass}" data-view="${h(view)}"${["recurring", "all", "calendar", "links", "notes", "journal", "timeline", "review", "shared", "inventory", "shopping", "cabinet"].includes(view) ? "" : ` data-drop="${h(view)}"`}>
     <span class="nav-label">${label}</span>${count ? `<span class="count">${count}</span>` : ""}</a>`;
 }
 
@@ -1146,6 +1147,7 @@ function renderNav() {
     navItem("inventory", "Inventory", (S.data.items || []).filter(isLow).length) +
     navItem("notes", "Notes", 0) +
     navItem("journal", "Journal", 0) +
+    navItem("cabinet", "File cabinet", cabinetCount()) +
     navItem("timeline", "Timeline", 0, S.view.startsWith("timeline:") ? "active" : "") +
     (myGroups().length ? navItem("shared", "👥 Shared", viewTasks("shared").filter((t) => t.assigned_to === S.data.user.id).length) : "") +
     navItem("review", "Review", reviewDue().length) +
@@ -1179,6 +1181,7 @@ function viewTitle() {
   if (S.view === "review") return "Weekly review";
   if (S.view === "shared") return "Shared";
   if (S.view === "inventory") return currentInventory()?.name || "Inventory";
+  if (S.view === "cabinet") return CB.folder && folderById(CB.folder) ? folderPath(CB.folder) : "File cabinet";
   if (S.view === "shopping") return (S.data.shopping_lists || []).length > 1 ? currentShoppingList()?.name || "Shopping" : "Shopping";
   if (S.view.startsWith("timeline:")) {
     const [, kind, id] = S.view.split(":");
@@ -1371,7 +1374,7 @@ function renderList() {
   document.title = viewTitle() + " · Entropicide";
   const el = $("#list");
   const readOnly = S.view === "logbook" || S.view === "trash";
-  $("#quick-add").hidden = readOnly || ["projects", "links", "notes", "journal", "timeline", "review", "shared", "inventory", "shopping"].includes(S.view) || S.view.startsWith("timeline:");
+  $("#quick-add").hidden = readOnly || ["projects", "links", "notes", "journal", "timeline", "review", "shared", "inventory", "shopping", "cabinet"].includes(S.view) || S.view.startsWith("timeline:");
   if (S.view === "notes" || S.view === "journal") {
     $("#main").append($("#detail"));  // (as for links)
     renderNotes(el);
@@ -1382,6 +1385,13 @@ function renderList() {
     $("#main").append($("#detail"));  // (as for notes)
     $("#tag-bar").innerHTML = "";
     renderInventory(el);
+    renderSelectBar();
+    return;
+  }
+  if (S.view === "cabinet") {
+    $("#main").append($("#detail"));  // (as for notes)
+    $("#tag-bar").innerHTML = "";
+    renderCabinet(el);
     renderSelectBar();
     return;
   }
@@ -1463,6 +1473,9 @@ function renderList() {
     html += (S.extraItems || []).length ? '<h2 class="group">Inventory</h2>' + S.extraItems.map((it) =>
       `<div class="trash-note" data-trash-item="${it.id}"><span class="title">📦 ${h(it.name)}</span>
         <button class="link restore-item">Restore</button><button class="link danger purge-item">Delete forever</button></div>`).join("") : "";
+    html += (S.extraPapers || []).length ? '<h2 class="group">File cabinet</h2>' + S.extraPapers.map((p) =>
+      `<div class="trash-note" data-trash-paper="${p.id}"><span class="title">📄 ${h(p.title || "Untitled")}</span>
+        <button class="link restore-paper">Restore</button><button class="link danger purge-paper">Delete forever</button></div>`).join("") : "";
     if (S.extra.length || S.extraProjects.length || S.extraNotes.length) {
       html += '<p><button class="link danger empty-trash">Empty trash</button></p>';
     }
@@ -1508,7 +1521,7 @@ function renderList() {
   } else {
     html += list.map((t) => taskRow(t, { showState })).join("");
   }
-  if (!list.length && !subs && S.view !== "calendar" && !(S.view === "trash" && (S.extraProjects.length || S.extraNotes.length || S.extraItems?.length))) {
+  if (!list.length && !subs && S.view !== "calendar" && !(S.view === "trash" && (S.extraProjects.length || S.extraNotes.length || S.extraItems?.length || S.extraPapers?.length))) {
     html += `<p class="empty">${S.search || S.tagFilter.size ? "Nothing matches." :
       { focus: "Star tasks to put them here.",
         recurring: "Set a task's Repeat to see its next copy here." }[S.view] ?? "Nothing here."}</p>`;
@@ -4455,7 +4468,7 @@ async function openSettings() {
       <p class="muted small">In the installed app, Entropicide is in the phone's Share menu: share a photo, a page or
         some text from another app. Pictures shared to a note or journal are placed in its text.</p>
       <label>Put what's shared <select class="share-to">${options([["ask", "Ask each time"], ["inbox", "In the Inbox, as a task"],
-        ["note", "In Notes, as a new note"],
+        ["note", "In Notes, as a new note"], ["cabinet", "In the file cabinet, as a paper to file"],
         ...S.data.journals.map((j) => [`journal:${j.id}`, `In the journal “${j.name}”, as a new entry`])],
         me.settings.share_to)}</select></label>
     </section>
@@ -6154,6 +6167,13 @@ async function afterLoad() {
   if (params.get("product_link")) {
     history.replaceState(history.state, "", location.pathname);
     productFromLink(params.get("product_link"));
+  }
+  // Shared to the file cabinet: the new paper, to file.
+  if (params.get("shared_paper")) {
+    history.replaceState(history.state, "", location.pathname);
+    setView("cabinet");
+    openPaper(Number(params.get("shared_paper")));
+    toast("In the file cabinet: give it a title, and file it.");
   }
   if (params.get("shared_note")) {
     history.replaceState(history.state, "", location.pathname);

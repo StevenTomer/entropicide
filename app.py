@@ -90,7 +90,7 @@ DEFAULT_SETTINGS = {"defer_options": ["1h", "2h", "6h", "24h", "3d", "1w"], "tim
                     # sent when they end.
                     "quiet_hours": "",
                     # Where the phone's Share menu puts things: inbox (a task), note,
-                    # journal:<id> (a new entry in that journal), or ask (each time)
+                    # journal:<id> (a new entry in that journal), cabinet (a paper, to file), or ask (each time)
                     "share_to": "inbox",
                     # The weekly review: a reminder on a day (0 Monday … 6 Sunday; "" none) at a
                     # time, the day it was last sent, and the day the last review was done.
@@ -535,6 +535,8 @@ MINE = "(user_id = ? OR group_id IN (SELECT group_id FROM group_members WHERE us
 
 
 def owned(table, row_id):
+    if table == "papers":  # (seen and changed by where it's filed: the file cabinet's drawers)
+        return paper_row(row_id, change=request.method != "GET")
     if table in SHARED_VIEWS:
         row = can_see(table, row_id)
         if request.method != "GET" and not may_change(row):
@@ -905,7 +907,7 @@ TASK_COPY = ("project_id", "area_id", "title", "notes", "state", "focus", "due_d
 
 # What's a person's own about someone else's shared document (kept in document_person).
 PERSONAL = {"task": ("focus", "area_id", "position"), "project": ("focus", "area_id", "position"),
-            "note": ("pinned", "category_id"), "item": ()}
+            "note": ("pinned", "category_id"), "item": (), "paper": ()}
 
 
 def keep_personal(row, kind, fields):
@@ -1169,6 +1171,8 @@ def document_json(doc_id):
         return note_dict(doc_id)
     if kind == "item":
         return items_json([owned("items", doc_id)])[0]
+    if kind == "paper":
+        return papers_json([paper_row(doc_id)])[0]
     return tasks_json([owned("tasks", doc_id)])[0]
 
 
@@ -1293,7 +1297,7 @@ def shared_fields(kind, key, value, out):
     (a note's may be empty), formatted text, area and the trash; and for tasks and projects,
     Focus, priority and the due date. False if key isn't one of them."""
     title, text = {"task": ("title", "notes"), "project": ("name", "notes"), "note": ("title", "body"),
-                   "item": ("name", "notes")}[kind]
+                   "item": ("name", "notes"), "paper": ("title", "notes")}[kind]
     if key == title:
         value = str(value or "").strip()[:500]
         if not value and kind != "note":
@@ -1307,7 +1311,7 @@ def shared_fields(kind, key, value, out):
         out["deleted_at"] = utcnow() if value else None
     elif key == "waypoint":
         out[key] = 1 if value else 0
-    elif kind in ("note", "item"):
+    elif kind in ("note", "item", "paper"):
         return False
     elif key == "focus":
         out[key] = 1 if value else 0
@@ -1709,6 +1713,7 @@ def all_data():
         shared_stamp=shared_stamp(uid),
         added_stamp=added_stamp(uid),
         **inventory_data(uid),
+        **cabinet_data(),
     )
 
 
@@ -2809,10 +2814,14 @@ def convert_document(doc_id):
     if not kind:
         abort(404)
     owned(db.KINDS[kind]["view"], doc_id)
-    if to not in db.KINDS or to == kind:
-        return bad("Convert it to a task, a project or a note.")
+    if to not in db.KINDS or to == kind or kind in ("item", "paper") or (to in ("item", "paper") and (kind, to) != ("task", "paper")):
+        return bad("Convert it to a task, a project or a note (or a task, shared to Entropicide, to a paper).")
     try:
-        if kind == "task" and to == "project":
+        if to == "paper":  # (something shared, from the Inbox to the file cabinet, with its files)
+            t = owned("tasks", doc_id)
+            check_task_can_change(t, "a paper")
+            become(t, "paper", {"title": t["title"], "notes": t["notes"], "updated_at": utcnow()})
+        elif kind == "task" and to == "project":
             task_to_project(owned("tasks", doc_id), bool(data.get("checklist")))
         elif kind == "task":
             t = owned("tasks", doc_id)
@@ -2903,7 +2912,7 @@ def become(row, kind, fields):
     old = kind_of(row["id"])
     if old == "task" and row["gcal_event_id"]:  # its calendar event goes, as for a deleted task
         conn.execute("INSERT INTO gcal_deletions (user_id, event_id) VALUES (?, ?)", (row["user_id"], row["gcal_event_id"]))
-    if "note" in (old, kind):  # (only tasks and projects wait, or are waited on)
+    if old not in ("task", "project") or kind not in ("task", "project"):  # (only tasks and projects wait, or are waited on)
         conn.execute("DELETE FROM document_deps WHERE document_id = ? OR blocker_id = ?", (row["id"], row["id"]))
     conn.execute(f"DELETE FROM {db.KINDS[old]['table']} WHERE id = ?", (row["id"],))
     k = db.KINDS[kind]
@@ -3419,6 +3428,10 @@ def share():
             task_id = insert_task({"title": name[:500], "notes": richtext.from_text(notes), "state": "inbox"}, client_today())
             if files:
                 save_files(task_id, files)
+        elif where == "cabinet":  # (an unfiled paper, opened to be filed)
+            paper_id = write_paper({"title": name[:500], "notes_text": notes})
+            if files:
+                save_files(paper_id, files, "paper")
         else:
             note_id = share_to_note(where, title, text, link, files)
     except ValueError as e:
@@ -3426,6 +3439,9 @@ def share():
         app_log("share", **info, result=f"Refused: {e}")
         return render_template("message.html", title="Couldn't add that", message=str(e)), 400
     db.get_db().commit()
+    if where == "cabinet":
+        app_log("share", **info, result=f"Added paper {paper_id} ({len(files)} file(s))")
+        return redirect(url_for("index", shared_paper=paper_id))
     if where not in ("inbox", "ask"):
         app_log("share", **info, result=f"Added to note {note_id} ({len(files)} file(s))")
         return redirect(url_for("index", shared_note=note_id))
@@ -4219,8 +4235,379 @@ def trash():
                          "ORDER BY deleted_at DESC", (g.user["id"], g.user["id"])).fetchall()
     items = conn.execute(f"SELECT * FROM items WHERE {MINE} AND deleted_at IS NOT NULL ORDER BY deleted_at DESC",
                          (g.user["id"], g.user["id"])).fetchall()
-    return jsonify(tasks=tasks_json(rows), notes=notes_json(notes), items=items_json(items),
+    papers = conn.execute("SELECT * FROM papers WHERE user_id = ? AND deleted_at IS NOT NULL ORDER BY deleted_at DESC",
+                          (g.user["id"],)).fetchall()
+    return jsonify(tasks=tasks_json(rows), notes=notes_json(notes), items=items_json(items), papers=papers_json(papers),
                    projects=[p | {"inside": with_it(p)} for p in projects_json(projects)])
+
+
+# --- the file cabinet -------------------------------------------------------------
+# Drawers and folders (cabinet_folders, nested; a drawer is one with no parent) hold papers
+# (documents of kind "paper": a policy, a tax return, a manual, with their files), and notes
+# and journal entries too, as links (folder_links): one document can be filed in several
+# folders, as a file can have several hard links. Sharing is by drawer: its group_id, the same
+# on every folder in it. Someone sees a paper if it's theirs, or it's filed in a folder shared
+# with them; filing a note never shares it (they see it there only if they could anyway).
+
+# What can be filed: papers, and notes (journal entries are notes too).
+FILEABLE = ("paper", "note")
+IN_MY_GROUPS = "(SELECT group_id FROM group_members WHERE user_id = ?)"
+
+
+def folders_i_see():
+    """Folders g.user sees: theirs, and those in drawers shared with their groups."""
+    return db.get_db().execute(
+        f"SELECT * FROM cabinet_folders WHERE user_id = ? OR group_id IN {IN_MY_GROUPS} ORDER BY position, id",
+        (g.user["id"], g.user["id"])).fetchall()
+
+
+def folder_row(folder_id, change=False):
+    """A folder g.user sees (and, change, may change: theirs, or an owner's or editor's of its
+    drawer's group), else 404 / 403."""
+    row = db.get_db().execute("SELECT * FROM cabinet_folders WHERE id = ?", (folder_id,)).fetchone()
+    if row is None:
+        abort(404)
+    mine = row["user_id"] == g.user["id"]
+    role = row["group_id"] and my_role(row["group_id"])
+    if not mine and not role:
+        abort(404)
+    if change and not mine and role not in ("owner", "editor"):
+        abort(403)
+    return row
+
+
+def may_change_folder(row):
+    return row["user_id"] == g.user["id"] or (row["group_id"] and my_role(row["group_id"]) in ("owner", "editor"))
+
+
+def folder_subtree(folder_id):
+    """A folder and every folder in it, at any depth."""
+    return [r[0] for r in db.get_db().execute(
+        "WITH RECURSIVE t(id) AS (SELECT ? UNION SELECT f.id FROM cabinet_folders f JOIN t ON f.parent_id = t.id) "
+        "SELECT id FROM t", (folder_id,))]
+
+
+def paper_row(paper_id, change=False):
+    """A paper g.user may see: theirs, or filed in a folder shared with them; and, change, may
+    change: theirs, or filed in a folder whose group they're an owner or editor of. Else 404 / 403."""
+    conn, uid = db.get_db(), g.user["id"]
+    row = conn.execute(
+        f"SELECT * FROM papers WHERE id = ? AND (user_id = ? OR id IN (SELECT l.document_id FROM folder_links l "
+        f"JOIN cabinet_folders f ON f.id = l.folder_id WHERE f.group_id IN {IN_MY_GROUPS}))", (paper_id, uid, uid)).fetchone()
+    if row is None:
+        abort(404)
+    if change and row["user_id"] != uid and not conn.execute(
+            "SELECT 1 FROM folder_links l JOIN cabinet_folders f ON f.id = l.folder_id JOIN group_members m ON m.group_id = f.group_id "
+            "WHERE l.document_id = ? AND m.user_id = ? AND m.role IN ('owner', 'editor')", (paper_id, uid)).fetchone():
+        abort(403)
+    return row
+
+
+def folders_of(doc_ids):
+    """{document id: [folder ids]}: where each is filed, in the folders g.user sees (others'
+    private filings aren't shown)."""
+    out = {}
+    if doc_ids:
+        uid = g.user["id"]
+        for r in db.get_db().execute(
+                f"SELECT l.document_id, l.folder_id FROM folder_links l JOIN cabinet_folders f ON f.id = l.folder_id "
+                f"WHERE l.document_id IN ({marks_for(doc_ids)}) AND (f.user_id = ? OR f.group_id IN {IN_MY_GROUPS}) "
+                "ORDER BY f.position, f.id", (*doc_ids, uid, uid)):
+            out.setdefault(r["document_id"], []).append(r["folder_id"])
+    return out
+
+
+def papers_json(rows):
+    filed = folders_of([r["id"] for r in rows])
+    return with_shared(rows, "paper", lambda r: dict(r) | {"folders": filed.get(r["id"], [])})
+
+
+def file_document(doc_id, folder_ids):
+    """Where a paper or note is filed: in folder_ids, of the folders g.user may change; links in
+    folders they can't change (others' private ones, or ones they only look at) are kept as they
+    are. Not committed."""
+    conn = db.get_db()
+    wanted = set()
+    for fid in folder_ids:
+        folder_row(int(fid), change=True)
+        wanted.add(int(fid))
+    for (fid,) in conn.execute("SELECT folder_id FROM folder_links WHERE document_id = ?", (doc_id,)).fetchall():
+        f = conn.execute("SELECT * FROM cabinet_folders WHERE id = ?", (fid,)).fetchone()
+        if f and may_change_folder(f) and fid not in wanted:
+            conn.execute("DELETE FROM folder_links WHERE folder_id = ? AND document_id = ?", (fid, doc_id))
+    conn.executemany("INSERT OR IGNORE INTO folder_links (folder_id, document_id) VALUES (?, ?)", [(f, doc_id) for f in wanted])
+
+
+def cabinet_data():
+    """For /api/data: the folders and papers g.user sees (papers in the trash aren't)."""
+    uid = g.user["id"]
+    papers = db.get_db().execute(
+        f"SELECT * FROM papers WHERE deleted_at IS NULL AND (user_id = ? OR id IN (SELECT l.document_id FROM folder_links l "
+        f"JOIN cabinet_folders f ON f.id = l.folder_id WHERE f.group_id IN {IN_MY_GROUPS})) ORDER BY doc_date DESC, id DESC",
+        (uid, uid)).fetchall()
+    return {"cabinet_folders": [dict(r) for r in folders_i_see()], "papers": papers_json(papers)}
+
+
+@app.post("/api/cabinet/folders")
+@login_required
+def add_folder():
+    """A drawer (no parent_id) or a folder in one: {name, parent_id?}. It's shared as its drawer is."""
+    data, conn = body(), db.get_db()
+    name = str(data.get("name") or "").strip()[:200]
+    if not name:
+        return bad("Give it a name.")
+    parent = folder_row(int(data["parent_id"]), change=True) if data.get("parent_id") else None
+    pos = conn.execute("SELECT COALESCE(MAX(position), 0) + 1 FROM cabinet_folders WHERE parent_id IS ?",
+                       (parent and parent["id"],)).fetchone()[0]
+    fid = conn.execute("INSERT INTO cabinet_folders (user_id, group_id, parent_id, name, position) VALUES (?, ?, ?, ?, ?)",
+                       (g.user["id"], parent and parent["group_id"], parent and parent["id"], name, pos)).lastrowid
+    conn.commit()
+    return jsonify(dict(folder_row(fid))), 201
+
+
+@app.patch("/api/cabinet/folders/<int:folder_id>")
+@login_required
+def change_folder(folder_id):
+    """Rename ({name}), give an icon ({icon}), move ({parent_id}; null: a drawer of its own), or
+    (a drawer, by whoever made it) share it with a group ({group_id}; null: stop)."""
+    row, data, conn = folder_row(folder_id, change=True), body(), db.get_db()
+    try:
+        if "name" in data:
+            name = str(data["name"] or "").strip()[:200]
+            if not name:
+                raise ValueError("Give it a name.")
+            conn.execute("UPDATE cabinet_folders SET name = ? WHERE id = ?", (name, folder_id))
+        if "icon" in data:
+            conn.execute("UPDATE cabinet_folders SET icon = ? WHERE id = ?", (clean_icon(data["icon"]), folder_id))
+        group = row["group_id"]
+        if "parent_id" in data:
+            parent = folder_row(int(data["parent_id"]), change=True) if data["parent_id"] else None
+            if parent and parent["id"] in folder_subtree(folder_id):
+                raise ValueError("A folder can't go inside itself.")
+            conn.execute("UPDATE cabinet_folders SET parent_id = ? WHERE id = ?", (parent and parent["id"], folder_id))
+            group = parent["group_id"] if parent else row["group_id"]
+        if "group_id" in data:
+            if row["parent_id"] or row["user_id"] != g.user["id"]:
+                raise ValueError("A drawer is shared (or not) as a whole, by whoever made it.")
+            group = int(data["group_id"]) if data["group_id"] else None
+            if group and my_role(group) not in ("owner", "editor"):
+                raise ValueError("You can only share with a group you can change things in.")
+        if group != row["group_id"] or "parent_id" in data:
+            ids = folder_subtree(folder_id)
+            conn.execute(f"UPDATE cabinet_folders SET group_id = ? WHERE id IN ({marks_for(ids)})", (group, *ids))
+    except (ValueError, TypeError) as e:
+        conn.rollback()
+        return bad(str(e))
+    conn.commit()
+    return jsonify(dict(folder_row(folder_id)))
+
+
+@app.delete("/api/cabinet/folders/<int:folder_id>")
+@login_required
+def delete_folder(folder_id):
+    """A folder, and the folders in it, go; what was filed there stays (papers filed nowhere
+    else are Unfiled)."""
+    folder_row(folder_id, change=True)
+    conn = db.get_db()
+    conn.execute("DELETE FROM cabinet_folders WHERE id = ?", (folder_id,))
+    conn.commit()
+    return "", 204
+
+
+def paper_fields(data):
+    out = {}
+    for key, value in data.items():
+        if shared_fields("paper", key, value, out):
+            continue
+        if key in ("doc_date", "renews_on", "keep_until"):
+            out[key] = clean_date(value) if value else None
+            if value and not out[key]:
+                raise ValueError("A date is YYYY-MM-DD.")
+        elif key == "from_whom":
+            out[key] = str(value or "").strip()[:200]
+        elif key == "remind_days":
+            value = int(value or 0)
+            if not 0 <= value <= 365:
+                raise ValueError("Remind me between 0 and 365 days before.")
+            out[key] = value
+        elif key == "notes_text":  # (typed as plain text: kept as formatted text, as all text is)
+            out["notes"] = richtext.from_text(str(value or ""))
+    return out
+
+
+def renew_check(paper_id):
+    """A paper that renews (or runs out) on a day has one task, "Renew: <title>", due then and
+    starting remind_days before (Scheduled till then), its maker's. A changed day moves it; no
+    day (or the paper in the trash) and it goes. Done already for that day: left done. Not committed."""
+    conn = db.get_db()
+    p = conn.execute("SELECT * FROM papers WHERE id = ?", (paper_id,)).fetchone()
+    task = p["renew_task_id"] and conn.execute("SELECT * FROM tasks WHERE id = ? AND deleted_at IS NULL",
+                                               (p["renew_task_id"],)).fetchone()
+    if not p["renews_on"] or p["deleted_at"]:
+        if task and not task["completed_at"]:
+            conn.execute("DELETE FROM tasks WHERE id = ?", (task["id"],))
+        conn.execute("UPDATE papers SET renew_task_id = NULL WHERE id = ?", (paper_id,))
+        return
+    start = (date.fromisoformat(p["renews_on"]) - timedelta(days=p["remind_days"])).isoformat()
+    title = f"Renew: {p['title'] or 'a paper'}"
+    if task and task["completed_at"]:
+        if task["due_date"] == p["renews_on"]:
+            return  # (renewed already, for this day)
+        task = None
+    if task:
+        state = task["state"] if task["state"] not in ("next", "scheduled") else ("scheduled" if start > user_today() else "next")
+        conn.execute("UPDATE tasks SET title = ?, due_date = ?, start_date = ?, state = ? WHERE id = ?",
+                     (title, p["renews_on"], start, state, task["id"]))
+        return
+    tid = db.insert(conn, "tasks", {"user_id": p["user_id"], "title": title, "due_date": p["renews_on"], "start_date": start,
+                                    "state": "scheduled" if start > user_today() else "next", "position": next_position("tasks")})
+    conn.execute("UPDATE papers SET renew_task_id = ? WHERE id = ?", (tid, paper_id))
+
+
+def write_paper(data, row=None):
+    """Makes a paper (row None) or changes one; with "folders" where it's filed, "tags". Returns
+    its id. Not committed."""
+    conn = db.get_db()
+    fields = paper_fields(data)
+    if row is None:
+        fields.setdefault("title", "")
+        paper_id = db.insert(conn, "papers", fields | {"user_id": g.user["id"]})
+    else:
+        paper_id = row["id"]
+        if "deleted_at" in fields and row["user_id"] != g.user["id"]:
+            raise ValueError("Only whoever added it can put it in the trash.")
+        if fields:
+            conn.execute(f"UPDATE papers SET {', '.join(f'{k} = ?' for k in fields)}, updated_at = ? WHERE id = ?",
+                         (*fields.values(), utcnow(), paper_id))
+        if "deleted_at" in fields:
+            trashed(paper_id, fields["deleted_at"], row["deleted_at"])
+    if isinstance(data.get("folders"), list):
+        file_document(paper_id, data["folders"])
+    if isinstance(data.get("tags"), list):
+        set_tags(paper_id, data["tags"])
+    renew_check(paper_id)
+    return paper_id
+
+
+@app.post("/api/papers")
+@login_required
+def add_paper():
+    try:
+        paper_id = write_paper(body())
+    except (ValueError, TypeError) as e:
+        db.get_db().rollback()
+        return bad(str(e))
+    db.get_db().commit()
+    return jsonify(papers_json([paper_row(paper_id)])[0]), 201
+
+
+@app.patch("/api/papers/<int:paper_id>")
+@login_required
+def change_paper(paper_id):
+    row = paper_row(paper_id, change=True)
+    try:
+        write_paper(body(), row)
+    except (ValueError, TypeError) as e:
+        db.get_db().rollback()
+        return bad(str(e))
+    db.get_db().commit()
+    return jsonify(papers_json([paper_row(paper_id)])[0])
+
+
+@app.put("/api/documents/<int:doc_id>/folders")
+@login_required
+def file_note(doc_id):
+    """Where a note or journal entry (or a paper) is filed: {"folders": [ids]}. Filing a note
+    doesn't share it."""
+    kind = kind_of(doc_id)
+    if kind not in FILEABLE:
+        return bad("Papers, notes and journal entries can be filed; this can't.")
+    owned(db.KINDS[kind]["view"], doc_id) if kind == "note" else paper_row(doc_id)
+    folders = body().get("folders")
+    if not isinstance(folders, list):
+        return bad("Say which folders.")
+    try:
+        file_document(doc_id, folders)
+    except (ValueError, TypeError) as e:
+        db.get_db().rollback()
+        return bad(str(e))
+    db.get_db().commit()
+    return jsonify(folders=folders_of([doc_id]).get(doc_id, []))
+
+
+@app.post("/api/papers/<int:paper_id>/attachments")
+@login_required
+def add_paper_attachments(paper_id):
+    paper_row(paper_id, change=True)
+    return attach(paper_id, "paper")
+
+
+def jpeg_size(data):
+    """(width, height, colour components) of a JPEG, from its start-of-frame marker."""
+    at = 2
+    while at < len(data) - 9:
+        if data[at] != 0xFF:
+            at += 1
+            continue
+        marker = data[at + 1]
+        if marker in (0xD8, 0x01) or 0xD0 <= marker <= 0xD7:
+            at += 2
+            continue
+        length = int.from_bytes(data[at + 2:at + 4], "big")
+        if 0xC0 <= marker <= 0xCF and marker not in (0xC4, 0xC8, 0xCC):
+            return (int.from_bytes(data[at + 7:at + 9], "big"), int.from_bytes(data[at + 5:at + 7], "big"), data[at + 9])
+        at += 2 + length
+    raise ValueError("That page isn't a JPEG picture.")
+
+
+def pdf_of_jpegs(pages):
+    """Pages (JPEG pictures, as bytes) as one PDF: a page each, the picture filling it at Letter
+    width. Written by hand, as PDFs can hold JPEGs as they are."""
+    objects = []  # (each object's body, as bytes)
+    kids = []
+    for n, jpeg in enumerate(pages):
+        w, h, comps = jpeg_size(jpeg)
+        pw, ph = 612, round(612 * h / w)
+        img, content, page = 3 + n * 3, 4 + n * 3, 5 + n * 3
+        space = "/DeviceGray" if comps == 1 else "/DeviceCMYK" if comps == 4 else "/DeviceRGB"
+        objects.append(f"<< /Type /XObject /Subtype /Image /Width {w} /Height {h} /ColorSpace {space} /BitsPerComponent 8 "
+                       f"/Filter /DCTDecode /Length {len(jpeg)} >>\nstream\n".encode() + jpeg + b"\nendstream")
+        draw = f"q {pw} 0 0 {ph} 0 0 cm /Im0 Do Q".encode()
+        objects.append(f"<< /Length {len(draw)} >>\nstream\n".encode() + draw + b"\nendstream")
+        objects.append(f"<< /Type /Page /Parent 2 0 R /MediaBox [0 0 {pw} {ph}] /Contents {content} 0 R "
+                       f"/Resources << /XObject << /Im0 {img} 0 R >> >> >>".encode())
+        kids.append(f"{page} 0 R")
+    objects = [b"<< /Type /Catalog /Pages 2 0 R >>",
+               f"<< /Type /Pages /Kids [{' '.join(kids)}] /Count {len(kids)} >>".encode()] + objects
+    out, offsets = bytearray(b"%PDF-1.4\n%\xe2\xe3\xcf\xd3\n"), []
+    for i, obj in enumerate(objects, 1):
+        offsets.append(len(out))
+        out += f"{i} 0 obj\n".encode() + obj + b"\nendobj\n"
+    xref = len(out)
+    out += f"xref\n0 {len(objects) + 1}\n0000000000 65535 f \n".encode()
+    out += b"".join(f"{o:010d} 00000 n \n".encode() for o in offsets)
+    out += f"trailer\n<< /Size {len(objects) + 1} /Root 1 0 R >>\nstartxref\n{xref}\n%%EOF\n".encode()
+    return bytes(out)
+
+
+@app.post("/api/papers/<int:paper_id>/scan")
+@login_required
+def scan_paper(paper_id):
+    """Pages photographed (files "page", JPEGs, in order) as one PDF, on the paper."""
+    from werkzeug.datastructures import FileStorage
+    paper_row(paper_id, change=True)
+    pages = [f.read(ATTACHMENT_MAX + 1) for f in request.files.getlist("page")]
+    if not pages:
+        return bad("Take a picture of a page first.")
+    try:
+        pdf = pdf_of_jpegs(pages)
+        name = f"Scan {user_today()}.pdf"
+        save_files(paper_id, [FileStorage(io.BytesIO(pdf), filename=name, content_type="application/pdf")], "paper")
+    except ValueError as e:
+        db.get_db().rollback()
+        return bad(str(e))
+    db.get_db().commit()
+    return jsonify(papers_json([paper_row(paper_id)])[0]), 201
 
 
 # --- notes and journals --------------------------------------------------------
@@ -4238,7 +4625,8 @@ NOTE_EDITS = ("title", "body", "font", "category_id", "area_id", "journal_id", "
 def notes_json(rows):
     """Notes as the API sends them: with their tags, files, and the tasks and projects they're
     linked to (related, shaped like a task's)."""
-    return with_shared(rows, "note", lambda r: dict(r) | {"pinned": bool(r["pinned"])})
+    filed = folders_of([r["id"] for r in rows])  # (where each is filed in the file cabinet)
+    return with_shared(rows, "note", lambda r: dict(r) | {"pinned": bool(r["pinned"]), "folders": filed.get(r["id"], [])})
 
 
 def note_dict(note_id):
@@ -5036,8 +5424,8 @@ def update_settings():
         where = str(data["share_to"] or "inbox")
         if where.startswith("journal:"):
             owned("journals", int(where[8:]) if where[8:].isdigit() else 0)
-        elif where not in ("inbox", "note", "ask"):
-            return bad("Shares go to inbox, note, ask, or journal:<id>.")
+        elif where not in ("inbox", "note", "ask", "cabinet"):
+            return bad("Shares go to inbox, note, cabinet, ask, or journal:<id>.")
         settings["share_to"] = where
     conn = db.get_db()
     conn.execute("UPDATE users SET settings = ? WHERE id = ?", (json.dumps(settings), g.user["id"]))

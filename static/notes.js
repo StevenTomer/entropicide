@@ -410,6 +410,8 @@ function noteMenuItems(n) {
     { label: n.pinned ? "Unpin" : "Pin", run: () => patchNote(n.id, { pinned: !n.pinned }) },
     { label: "Waypoint", toggle: true, checked: !!n.waypoint, run: () => patchNote(n.id, { waypoint: !n.waypoint }) },
     { label: n.archived_at ? "Unarchive" : "Archive", run: () => archiveNote(n.id, !n.archived_at) },
+    { label: n.folders?.length ? `Filed in ${n.folders.length} folder${n.folders.length > 1 ? "s" : ""}…` : "File in the file cabinet…",
+      run: () => openNoteFiling(n) },
     { sep: true },
     { label: "Make it a task", run: () => convertTo(n.id, "task") },
     { label: "Make it a project", run: () => convertTo(n.id, "project") },
@@ -1015,6 +1017,7 @@ function askShared(taskId) {
     <div class="share-choices">
       <button type="button" class="primary" data-to="inbox">📥 A task in the Inbox</button>
       <button type="button" data-to="note">📝 A new note</button>
+      <button type="button" data-to="cabinet">🗄 A paper in the file cabinet</button>
       ${S.data.journals.map((j) => `<button type="button" data-to="journal" data-journal="${j.id}">${j.icon ? ownIcon(j.icon, "journals", j.id) : "📓"} A new entry in “${h(j.name)}”</button>`).join("")}
     </div>
     <p class="muted small">Closing this leaves it in the Inbox. To stop being asked, choose a place in Settings → Sharing to Entropicide.</p>`;
@@ -1029,6 +1032,13 @@ function askShared(taskId) {
     if (!b.dataset.to) return;
     for (const x of dlg.querySelectorAll("button")) x.disabled = true;
     try {
+      if (b.dataset.to === "cabinet") {  // (the same task, with its files, becomes a paper)
+        const p = await api("POST", `/documents/${taskId}/convert`, { to: "paper" });
+        dlg.close();
+        await refresh();
+        setView("cabinet");
+        return openPaper(p.id);
+      }
       const journal = b.dataset.to === "journal" ? Number(b.dataset.journal) : null;
       const n = await api("POST", `/tasks/${taskId}/to-note?now=${nowStamp()}`, journal ? { journal_id: journal } : {});
       dlg.close();

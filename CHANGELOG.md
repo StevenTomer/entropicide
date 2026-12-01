@@ -5,6 +5,12 @@ Settings → Troubleshooting.
 
 ## Unreleased
 
+- **File cabinet:** a place for papers worth keeping, in drawers and folders. Add a paper's files, or
+  scan its pages with the phone's camera into one PDF; give it the date on it, who it's from, tags and
+  notes. A paper can be filed in more than one folder at once (one paper, not copies), and notes and
+  journal entries can be filed beside them. *Renews on* adds a reminder task ahead of time, and *Keep
+  until* lists what can be shredded. Drawers can be shared with a group. The phone's Share menu can
+  put things straight into it.
 - The logo at the top left is a link to Entropicide: hold it (or right-click it) to open Entropicide
   in another window. A plain tap goes to Focus.
 - In the Inventory list, a thing's brand comes before its name (Progresso Beef & Vegetable Soup), not under it.

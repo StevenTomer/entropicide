@@ -1343,3 +1343,39 @@ dialog.show-large:not([open]) { display: none; }
 .place-picker .pp-find { width: 100%; }
 .pp-list:empty { display: none; }
 .iv-place-line { margin: 0.25rem 0 0.5rem; }
+/* The file cabinet */
+.cb-folder-line { margin: 0.25rem 0 0.5rem; }
+label.cb-add-files { display: inline-flex; align-items: center; padding: 0.5rem 1rem; border-radius: var(--radius); cursor: pointer;
+  background: var(--accent); color: var(--on-accent); font-size: 1rem; }
+.cb-row { display: flex; gap: 0.625rem; align-items: center; padding: 0.4375rem 0.25rem; border-bottom: 1px solid var(--line); }
+.cb-row .row-body { flex: 1; min-width: 0; }
+.cb-row .cb-open { color: var(--text); text-align: left; font-size: 0.95rem; }
+.cb-thumb { cursor: pointer; }
+.cb-icon { display: inline-flex; align-items: center; justify-content: center; font-size: 1.25rem; }
+.cb-from { font-weight: 600; }
+.cb-folder-chip { color: var(--muted); }
+.cb-renew { color: #b07d00; }
+.cb-shred { color: var(--danger, #c0392b); }
+.cb-filing { margin: 0.625rem 0; display: flex; flex-wrap: wrap; gap: 0.375rem; align-items: center; }
+.cb-filing .ii-place-head { flex-basis: 100%; }
+.cb-chip { display: inline-flex; align-items: center; gap: 0.125rem; padding: 0.125rem 0.25rem 0.125rem 0.625rem; border-radius: 0.875rem;
+  background: var(--side); font-size: 0.875rem; }
+.cb-chip .icon { padding: 0 0.25rem; }
+.paper-dialog .pp-title { flex: 1; font-size: 1.1rem; font-weight: 600; }
+.pp-files { display: flex; flex-wrap: wrap; gap: 0.5rem; margin: 0.5rem 0; }
+.pp-file { position: relative; display: flex; flex-direction: column; align-items: center; width: 6rem; cursor: pointer; }
+.pp-file img, .pp-file-icon { width: 6rem; height: 6rem; object-fit: cover; border-radius: 0.375rem; background: var(--panel, var(--side));
+  display: flex; align-items: center; justify-content: center; font-size: 2rem; }
+.pp-file-name { font-size: 0.75rem; max-width: 6rem; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.pp-file .pp-file-del { position: absolute; top: 0.125rem; right: 0.125rem; background: var(--bg); border-radius: 50%; width: 1.5rem; height: 1.5rem; padding: 0; }
+.pp-add { display: flex; gap: 1rem; margin: 0 0 0.5rem; }
+.paper-dialog textarea { width: 100%; }
+.sc-strip { display: flex; gap: 0.375rem; overflow-x: auto; padding: 0.375rem; background: var(--bg); min-height: 0; }
+.sc-strip:empty { display: none; }
+.sc-page { position: relative; flex-shrink: 0; }
+.sc-page img { height: 4.5rem; border-radius: 0.25rem; }
+.sc-page .sc-n { position: absolute; left: 0.25rem; bottom: 0.25rem; background: rgba(0, 0, 0, 0.6); color: #fff; font-size: 0.75rem;
+  padding: 0 0.3rem; border-radius: 0.25rem; }
+.sc-page button { position: absolute; top: 0.125rem; width: 1.5rem; height: 1.5rem; padding: 0; border-radius: 50%; font-size: 0.875rem; }
+.sc-page .sc-del { right: 0.125rem; }
+.sc-page .sc-left { left: 0.125rem; }

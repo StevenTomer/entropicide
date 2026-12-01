@@ -5,6 +5,14 @@ Settings → Troubleshooting.
 
 ## Unreleased
 
+- **File cabinet is now Documents,** and what's in it are documents.
+- **PDFs from other apps:** 📄 Capture PDF asks the phone (or computer) for a PDF, so a scanner
+  app can hand one straight back; on a computer, a PDF's Open with → Entropicide makes it a
+  document. See Help → Getting PDFs in from other apps, and docs/integration.md.
+- **Your data's download includes documents and inventories** (with their files and pictures).
+- **Files are kept on disk,** beside the database, each once, instead of inside it; nightly
+  backups share them too, so each backup costs only what's new. The full backup download is
+  now a .zip of the database and its files. (Moved over by itself on the first start.)
 - **Papers related to inventory things:** a paper (a manual, a warranty, a receipt) can be tied to
   the things it's about; a thing's details list its papers, to open.
 - **File cabinet:** a place for papers worth keeping, in drawers and folders. Add a paper's files, or

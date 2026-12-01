@@ -145,7 +145,7 @@ def test_attachments_table_upgrades(tmp_path):
             created_at TEXT NOT NULL DEFAULT (datetime('now')));
         INSERT INTO users (id, username, password_hash) VALUES (1, 'ann', 'x');
         INSERT INTO tasks (id, user_id, title) VALUES (1, 1, 'a');
-        INSERT INTO blobs VALUES (1, 'abc', 3, x'616263');
+        INSERT INTO blobs VALUES (1, 'ba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015ad', 3, x'616263');
         INSERT INTO attachments (id, user_id, task_id, name, mime, size, blob_id) VALUES (7, 1, 1, 'a.txt', 'text/plain', 3, 1);
     """)
     db.init_db(path)

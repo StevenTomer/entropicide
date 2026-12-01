@@ -110,8 +110,9 @@ function renderCabinet(el) {
   const counts = { renew: papers.filter(renewsSoon).length, shred: papers.filter(canShred).length, unfiled: papers.filter((p) => !p.folders.length).length };
   const shown = cabinetEntries();
   let html = `<div class="iv-actions">
-    <label class="primary cb-add-files" title="Choose files (PDFs, photos, scans): a new paper">＋ Add a paper<input type="file" multiple hidden class="cb-files"></label>
+    <label class="primary cb-add-files" title="Choose files (PDFs, photos, scans): a new document">＋ Add a document<input type="file" multiple hidden class="cb-files"></label>
     <button type="button" class="cb-scan" title="Photograph its pages: they're saved as one PDF">📷 Scan</button>
+    <label class="cb-capture" title="A PDF from another app (a scanner app, Files, Drive) or this computer: a new document">📄 Capture PDF<input type="file" accept="application/pdf,.pdf" multiple hidden class="cb-files"></label>
     <span class="iv-actions-end"><button type="button" class="link cb-folders">Folders…</button></span>
   </div>
   <div class="iv-filters">
@@ -123,9 +124,10 @@ function renderCabinet(el) {
   if (!shown.length) {
     html += papers.length || (S.data.notes || []).some((n) => n.folders?.length)
       ? '<p class="empty">Nothing here matches.</p>'
-      : `<p class="empty">The file cabinet keeps papers worth keeping: tax returns, insurance policies, warranties, manuals,
-        medical records. Make a drawer or two above (+), then <b>＋ Add a paper</b> (its PDFs or photos) or <b>📷 Scan</b> one.
-        A paper can be filed in more than one folder, and notes and journal entries can be filed beside them.</p>`;
+      : `<p class="empty">Documents keeps papers worth keeping: tax returns, insurance policies, warranties, manuals,
+        medical records. Make a drawer or two above (+), then <b>＋ Add a document</b> (its PDFs or photos), <b>📷 Scan</b> one,
+        or <b>📄 Capture PDF</b> from a scanner app. A document can be filed in more than one folder, and notes and journal
+        entries can be filed beside them.</p>`;
   } else {
     html += shown.map(cabinetRow).join("");
   }
@@ -136,7 +138,7 @@ function renderCabinet(el) {
 
 function openPaper(id) {
   const p = paperById(id);
-  if (!p) return toast("That paper isn't there any more.");
+  if (!p) return toast("That document isn't there any more.");
   let dlg = $("#paper-dialog");
   if (!dlg) {
     dlg = document.createElement("dialog");
@@ -159,6 +161,7 @@ function openPaper(id) {
         <button type="button" class="icon pp-file-del" title="Remove this file" aria-label="Remove ${h(f.name)}">✕</button></span>`).join("")
       || '<span class="muted small">No files yet.</span>'}</div>
     <p class="pp-add"><label class="link">+ Add files<input type="file" multiple hidden class="pp-add-files"></label>
+      <label class="link" title="A PDF from another app (a scanner app, Files, Drive) or this computer">📄 Capture PDF<input type="file" accept="application/pdf,.pdf" multiple hidden class="pp-add-files"></label>
       <button type="button" class="link pp-scan">📷 Scan pages</button></p>
     <div class="two">
       <label>Date on it <input type="date" data-f="doc_date" value="${h(p.doc_date || "")}"></label>
@@ -178,7 +181,7 @@ function openPaper(id) {
     <label title="After this, it's listed under Can be shredded">Keep until <input type="date" data-f="keep_until" value="${h(p.keep_until || "")}"></label>
     <label>Tags <input data-f="tags" value="${h((p.tags || []).join(", "))}" placeholder="comma, separated"></label>
     <label>Notes <textarea data-f="notes_text" rows="3" placeholder="Policy number, who to call …">${h(textOf(p.notes || ""))}</textarea></label>
-    <p class="ii-foot">${mine ? '<button type="button" class="danger pp-delete">Move to trash</button>' : `<span class="muted small">Added by ${h(personName(p.by))}</span>`}</p>`;
+    <p class="ii-foot">${mine ? '<button type="button" class="danger pp-delete">Move this document to the trash</button>' : `<span class="muted small">Added by ${h(personName(p.by))}</span>`}</p>`;
   if (!dlg.open) dlg.showModal();
 }
 
@@ -324,6 +327,19 @@ async function linkPaperTo(itemId) {
 
 // ---- adding papers: files, or pages scanned ----
 
+// New documents, in the folder that's open: each a list of files, titled from its first file's
+// name. Resolves to the last made (or null).
+async function addDocuments(groups) {
+  let last = null;
+  for (const files of groups) {
+    const p = await newPaper(files[0].name.replace(/\.[^.]+$/, "").replace(/[_]+/g, " "));
+    if (!p) break;
+    const data = await uploadTo("paper", p.id, files);
+    last = data ? (replacePaper(data), data) : p;
+  }
+  return last;
+}
+
 async function newPaper(title) {
   const p = await api("POST", "/papers", { title, folders: CB.folder ? [CB.folder] : [] });
   if (p) replacePaper(p);
@@ -456,7 +472,7 @@ function openFolders() {
     const b = e.target.closest(".cf-del");
     if (!b) return;
     const f = folderById(Number(b.closest("[data-cbf]").dataset.cbf));
-    if (!confirm(`Delete “${folderPath(f.id)}”, and the folders in it? What's filed there stays (filed nowhere else, a paper is Unfiled).`)) return;
+    if (!confirm(`Delete “${folderPath(f.id)}”, and the folders in it? What's filed there stays (filed nowhere else, a document is Unfiled).`)) return;
     await api("DELETE", `/cabinet/folders/${f.id}`);
     await refresh();
     draw();
@@ -470,7 +486,7 @@ function openNoteFiling(n) {
   const dlg = $("#dialog");
   const draw = () => {
     dlg.innerHTML = `<form method="dialog" class="dlg-head"><h2>File “${h(noteLabel(n))}”</h2><button class="icon" aria-label="Close">✕</button></form>
-      <p class="muted small">A link to it, in the file cabinet: it stays where it is, too. Filing it in a shared drawer doesn't share it.</p>
+      <p class="muted small">A link to it, in Documents: it stays where it is, too. Filing it in a shared drawer doesn't share it.</p>
       ${filingHtml(n)}`;
   };
   draw();
@@ -495,7 +511,7 @@ function bindCabinet() {
       const id = Number(trashed.dataset.trashPaper);
       if (b.classList.contains("restore-paper")) await api("PATCH", `/papers/${id}`, { deleted: false });
       else if (b.classList.contains("purge-paper")) {
-        if (!confirm("Delete this paper, and its files, forever? It can't be undone.")) return;
+        if (!confirm("Delete this document, and its files, forever? It can't be undone.")) return;
         await api("DELETE", `/documents/${id}`);
       }
       return refresh();
@@ -526,12 +542,10 @@ function bindCabinet() {
     if (t.matches(".cb-files") && t.files.length) {
       const files = [...t.files];
       t.value = "";
-      const p = await newPaper(files[0].name.replace(/\.[^.]+$/, ""));
-      if (!p) return;
-      const data = await uploadTo("paper", p.id, files);
-      if (data) replacePaper(data);
+      // (Captured PDFs are a document each; files added together are one document's.)
+      const p = await addDocuments(t.closest(".cb-capture") ? files.map((f) => [f]) : [files]);
       renderList();
-      openPaper(p.id);
+      if (p) openPaper(p.id);
     }
   });
 }

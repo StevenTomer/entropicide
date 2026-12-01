@@ -10,7 +10,8 @@ from conftest import H, entropicide, legacy_db
 def test_backup_and_restore(app, user_client, tmp_path):
     client = user_client("ann")
     client.post("/api/tasks", json={"title": "original"}, headers=H)
-    path, _ = backup.run(app.config["DATABASE"], str(tmp_path / "b"))
+    path, _, missing = backup.run(app.config["DATABASE"], str(tmp_path / "b"))
+    assert missing == []
     assert os.path.basename(path).startswith("entropicide-") and os.stat(path).st_mode & 0o777 == 0o600
     with gzip.open(path) as f, open(tmp_path / "copy.db", "wb") as out:
         out.write(f.read())

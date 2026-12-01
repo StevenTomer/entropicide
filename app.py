@@ -335,6 +335,12 @@ def web_manifest():
         share_target={"action": url_for("share"), "method": "POST", "enctype": "multipart/form-data",
                       "params": {"title": "title", "text": "text", "url": "url",
                                  "files": [{"name": "files", "accept": ["*/*"]}]}},
+        # On a computer, once installed: a PDF's Open with → Entropicide makes it a document
+        # (app.js openLaunchedFiles), in the window that's open if there is one.
+        file_handlers=[{"action": url_for("index", open="pdf"), "accept": {"application/pdf": [".pdf"]},
+                        "icons": [{"src": icon("icon-192.png"), "sizes": "192x192", "type": "image/png"}],
+                        "launch_type": "multiple-clients"}],
+        launch_handler={"client_mode": ["focus-existing", "auto"]},
         # Right-click the taskbar or dock icon (long-press on Android) → New task (app.js afterLoad).
         shortcuts=[{"name": "New task", "url": url_for("index", new=1),
                     "icons": [{"src": icon("icon-192.png"), "sizes": "192x192", "type": "image/png"}]}],
@@ -2297,8 +2303,9 @@ def product_image(product_id):
     row = product(product_id)
     if not row["image_blob_id"]:
         abort(404)
-    data = db.get_db().execute("SELECT data FROM blobs WHERE id = ?", (row["image_blob_id"],)).fetchone()[0]
-    res = send_file(io.BytesIO(data), mimetype=row["image_mime"], max_age=30 * 86400)
+    # (Streamed from its file, not read into memory.)
+    res = send_file(db.blob_path(db.get_db(), row["image_blob_id"]), mimetype=row["image_mime"], max_age=30 * 86400,
+                    conditional=True, etag=False)
     res.headers["X-Content-Type-Options"] = "nosniff"
     return res
 
@@ -2816,11 +2823,11 @@ def convert_document(doc_id):
         abort(404)
     owned(db.KINDS[kind]["view"], doc_id)
     if to not in db.KINDS or to == kind or kind in ("item", "paper") or (to in ("item", "paper") and (kind, to) != ("task", "paper")):
-        return bad("Convert it to a task, a project or a note (or a task, shared to Entropicide, to a paper).")
+        return bad("Convert it to a task, a project or a note (or a task, shared to Entropicide, to a document).")
     try:
         if to == "paper":  # (something shared, from the Inbox to the file cabinet, with its files)
             t = owned("tasks", doc_id)
-            check_task_can_change(t, "a paper")
+            check_task_can_change(t, "a document")
             become(t, "paper", {"title": t["title"], "notes": t["notes"], "updated_at": utcnow()})
         elif kind == "task" and to == "project":
             task_to_project(owned("tasks", doc_id), bool(data.get("checklist")))
@@ -3295,9 +3302,12 @@ def storage_used(uid):
         "(SELECT blob_id FROM attachments WHERE user_id = ?)", (uid,)).fetchone()[0]
 
 
-def attachment_data(file_id):
-    return db.get_db().execute("SELECT b.data FROM attachments a JOIN blobs b ON b.id = a.blob_id "
-                               "WHERE a.id = ?", (file_id,)).fetchone()[0]
+def attachment_path(file_id):
+    """Where an attachment's file is, on disk."""
+    blob = db.get_db().execute("SELECT blob_id FROM attachments WHERE id = ?", (file_id,)).fetchone()
+    return db.blob_path(db.get_db(), blob[0])
+
+
 
 
 @app.get("/api/storage")
@@ -4102,7 +4112,7 @@ def file_size(f):
 def get_attachment(file_id, _name=None):
     row = attachment(file_id)
     inline = row["mime"] in INLINE_TYPES
-    res = send_file(io.BytesIO(attachment_data(file_id)),
+    res = send_file(attachment_path(file_id),
                     mimetype=row["mime"] if inline else "application/octet-stream",
                     as_attachment=not inline, download_name=row["name"], etag=False,
                     max_age=86400)
@@ -4542,7 +4552,7 @@ def file_note(doc_id):
     doesn't share it."""
     kind = kind_of(doc_id)
     if kind not in FILEABLE:
-        return bad("Papers, notes and journal entries can be filed; this can't.")
+        return bad("Documents, notes and journal entries can be filed; this can't.")
     owned(db.KINDS[kind]["view"], doc_id) if kind == "note" else paper_row(doc_id)
     folders = body().get("folders")
     if not isinstance(folders, list):
@@ -5567,16 +5577,41 @@ def export_data():
     spool = tempfile.SpooledTemporaryFile(max_size=32 * 1024 * 1024)
     with zipfile.ZipFile(spool, "w", zipfile.ZIP_DEFLATED) as z:
         notes = notes_json(conn.execute("SELECT * FROM notes WHERE user_id = ? ORDER BY id", (uid,)).fetchall())
-        # Each one's files in a folder of its own: attachments/<task id>, project-<id>, note-<id>.
-        for folder, items in (("{}", tasks), ("project-{}", projects.values()), ("note-{}", notes)):
-            for x in items:
+        # Documents (the file cabinet's), with where they're filed as folder paths.
+        folders = {f["id"]: f for f in rows("SELECT id, parent_id, name, position, created_at FROM cabinet_folders "
+                                             "WHERE user_id = ? ORDER BY position, id")}
+
+        def folder_path(fid):
+            names = []
+            while fid in folders and len(names) < 50:
+                names.insert(0, folders[fid]["name"])
+                fid = folders[fid]["parent_id"]
+            return " / ".join(names)
+        papers = [p | {"filed_in": [folder_path(f) for f in p["folders"] if f in folders], "text": richtext.plain(p["notes"])}
+                  for p in papers_json(conn.execute("SELECT * FROM papers WHERE user_id = ? ORDER BY id", (uid,)).fetchall())]
+        # Inventories: their places, the things in them, and the products they are.
+        inventories = rows("SELECT id, name, icon, position, created_at FROM inventories WHERE user_id = ? ORDER BY position, id")
+        for inv in inventories:
+            inv["places"] = [dict(r) for r in conn.execute(
+                "SELECT id, parent_id, name, position FROM locations WHERE inventory_id = ? ORDER BY position, id", (inv["id"],))]
+        items = items_json(conn.execute("SELECT * FROM items WHERE user_id = ? ORDER BY id", (uid,)).fetchall())
+        product_rows = conn.execute("SELECT * FROM products WHERE user_id = ? ORDER BY id", (uid,)).fetchall()
+        products = products_json(product_rows)
+        # Each one's files in a folder of its own: attachments/<task id>, project-<id>, note-<id>,
+        # document-<id>, item-<id>.
+        for folder, things in (("{}", tasks), ("project-{}", projects.values()), ("note-{}", notes),
+                               ("document-{}", papers), ("item-{}", items)):
+            for x in things:
                 taken = set()
                 for f in x["attachments"]:
                     f["file"] = f"attachments/{folder.format(x['id'])}/" + zip_name(f["name"], taken)
-                    data = attachment_data(f["id"])
-                    # Already-compressed files (photos, PDFs…) are stored as they are.
-                    z.writestr(zipfile.ZipInfo(f["file"], time.localtime()[:6]), data,
-                               zipfile.ZIP_STORED if len(data) > 1024 * 1024 else zipfile.ZIP_DEFLATED)
+                    export_file(z, f["file"], attachment_path(f["id"]))
+        for p, r in zip(products, product_rows):
+            p.pop("image", None)
+            if r["image_blob_id"]:
+                ext = mimetypes.guess_extension(r["image_mime"] or "") or ""
+                p["picture"] = f"attachments/product-{p['id']}/picture{ext}"
+                export_file(z, p["picture"], db.blob_path(conn, r["image_blob_id"]))
         z.writestr("data.json", json.dumps({
             "exported_at": utcnow(), "app": f"{APP_NAME} ({PUBLIC_URL})",
             "user": {"username": g.user["username"], "display_name": g.user["display_name"],
@@ -5593,6 +5628,11 @@ def export_data():
             "notes": [n | {"text": richtext.plain(n["body"])} for n in notes],
             "note_categories": rows("SELECT id, name, color, position FROM note_categories WHERE user_id = ? ORDER BY position, id"),
             "journals": rows("SELECT id, name, position, created_at FROM journals WHERE user_id = ? ORDER BY position, id"),
+            "documents": papers,
+            "document_folders": [f | {"path": folder_path(f["id"])} for f in folders.values()],
+            "inventories": inventories,
+            "items": items,
+            "products": products,
         }, indent=1, default=str))
         out = io.StringIO()
         w = csv.writer(out)
@@ -5613,15 +5653,27 @@ def export_data():
         z.writestr("README.txt", f"""Your {APP_NAME} data, exported {stamp}.
 
 data.json    everything: tasks (open, completed and in the trash), projects, areas,
-             tags, repeating schedules (series), links, and notes and journal entries
-             (their formatted text as HTML in "body", and as plain text in "text")
+             tags, repeating schedules (series), links, notes and journal entries
+             (their formatted text as HTML in "body", and as plain text in "text"),
+             documents and their folders, and inventories (their places, the things in
+             them, and products)
 tasks.csv    your tasks, for a spreadsheet
 attachments/ the files attached to tasks, in a folder per task id (and to projects, in
-             project-<id>, and notes, in note-<id>)
+             project-<id>, notes, in note-<id>, documents, in document-<id>, and things
+             in an inventory, in item-<id>); products' pictures in product-<id>
 """)
     spool.seek(0)
     return send_file(spool, mimetype="application/zip", as_attachment=True,
                      download_name=f"entropicide-export-{g.user['username']}-{stamp}.zip", max_age=0)
+
+
+def export_file(z, name, path):
+    """A file into an export's zip, from disk (streamed). Already-compressed files (photos,
+    PDFs…) are stored as they are."""
+    info = zipfile.ZipInfo(name, time.localtime()[:6])
+    info.compress_type = zipfile.ZIP_STORED if os.path.getsize(path) > 1024 * 1024 else zipfile.ZIP_DEFLATED
+    with open(path, "rb") as src, z.open(info, "w", force_zip64=True) as out:
+        shutil.copyfileobj(src, out, 1024 * 1024)
 
 
 def backup_dir():
@@ -5639,15 +5691,16 @@ def list_backups():
 @app.get("/api/admin/backup")
 @admin_required
 def download_backup():
-    """A fresh backup of the whole database (every user), for keeping on another machine."""
+    """A fresh backup of everything (every user's), for keeping on another machine: a zip of the
+    database and its files (manage.py restore takes it)."""
     spool = tempfile.SpooledTemporaryFile(max_size=64 * 1024 * 1024)
     try:
-        backup.snapshot(app.config["DATABASE"], spool)
+        backup.archive(app.config["DATABASE"], spool)
     except backup.BackupError as e:
         return bad(str(e))
     spool.seek(0)
-    return send_file(spool, mimetype="application/gzip", as_attachment=True, max_age=0,
-                     download_name=f"entropicide-{date.today().isoformat()}.db.gz")
+    return send_file(spool, mimetype="application/zip", as_attachment=True, max_age=0,
+                     download_name=f"entropicide-{date.today().isoformat()}.zip")
 
 
 @app.delete("/api/admin/users/<int:user_id>")

@@ -1147,7 +1147,7 @@ function renderNav() {
     navItem("inventory", "Inventory", (S.data.items || []).filter(isLow).length) +
     navItem("notes", "Notes", 0) +
     navItem("journal", "Journal", 0) +
-    navItem("cabinet", "File cabinet", cabinetCount()) +
+    navItem("cabinet", "Documents", cabinetCount()) +
     navItem("timeline", "Timeline", 0, S.view.startsWith("timeline:") ? "active" : "") +
     (myGroups().length ? navItem("shared", "👥 Shared", viewTasks("shared").filter((t) => t.assigned_to === S.data.user.id).length) : "") +
     navItem("review", "Review", reviewDue().length) +
@@ -1181,7 +1181,7 @@ function viewTitle() {
   if (S.view === "review") return "Weekly review";
   if (S.view === "shared") return "Shared";
   if (S.view === "inventory") return currentInventory()?.name || "Inventory";
-  if (S.view === "cabinet") return CB.folder && folderById(CB.folder) ? folderPath(CB.folder) : "File cabinet";
+  if (S.view === "cabinet") return CB.folder && folderById(CB.folder) ? folderPath(CB.folder) : "Documents";
   if (S.view === "shopping") return (S.data.shopping_lists || []).length > 1 ? currentShoppingList()?.name || "Shopping" : "Shopping";
   if (S.view.startsWith("timeline:")) {
     const [, kind, id] = S.view.split(":");
@@ -1473,7 +1473,7 @@ function renderList() {
     html += (S.extraItems || []).length ? '<h2 class="group">Inventory</h2>' + S.extraItems.map((it) =>
       `<div class="trash-note" data-trash-item="${it.id}"><span class="title">📦 ${h(it.name)}</span>
         <button class="link restore-item">Restore</button><button class="link danger purge-item">Delete forever</button></div>`).join("") : "";
-    html += (S.extraPapers || []).length ? '<h2 class="group">File cabinet</h2>' + S.extraPapers.map((p) =>
+    html += (S.extraPapers || []).length ? '<h2 class="group">Documents</h2>' + S.extraPapers.map((p) =>
       `<div class="trash-note" data-trash-paper="${p.id}"><span class="title">📄 ${h(p.title || "Untitled")}</span>
         <button class="link restore-paper">Restore</button><button class="link danger purge-paper">Delete forever</button></div>`).join("") : "";
     if (S.extra.length || S.extraProjects.length || S.extraNotes.length) {
@@ -4468,7 +4468,7 @@ async function openSettings() {
       <p class="muted small">In the installed app, Entropicide is in the phone's Share menu: share a photo, a page or
         some text from another app. Pictures shared to a note or journal are placed in its text.</p>
       <label>Put what's shared <select class="share-to">${options([["ask", "Ask each time"], ["inbox", "In the Inbox, as a task"],
-        ["note", "In Notes, as a new note"], ["cabinet", "In the file cabinet, as a paper to file"],
+        ["note", "In Notes, as a new note"], ["cabinet", "In Documents, as a document to file"],
         ...S.data.journals.map((j) => [`journal:${j.id}`, `In the journal “${j.name}”, as a new entry`])],
         me.settings.share_to)}</select></label>
     </section>
@@ -4516,7 +4516,7 @@ async function openSettings() {
         4 Sundays and 12 month-starts. They're on the same disk as the app, so keep a copy elsewhere too:
         download one now and then.</p>
       <p class="backup-status muted small">Checking…</p>
-      <p><a href="${BASE}/api/admin/backup" download>Download a full backup now (.db.gz)</a></p>
+      <p><a href="${BASE}/api/admin/backup" download>Download a full backup now (.zip: the database and its files)</a></p>
     </section>` : ""}
 
     <section class="devices">
@@ -6147,6 +6147,30 @@ function focusQuickAdd() {
   $("#quick-add-input").focus();
 }
 
+// PDFs opened with Entropicide (a file's Open with, on a computer where it's installed: the
+// manifest's file_handlers): each becomes an unfiled document in Documents. (With the app
+// already open, launch_handler brings the files here instead of a new window.)
+function openLaunchedFiles() {
+  if (!("launchQueue" in window)) return;
+  window.launchQueue.setConsumer(async (launch) => {
+    const handles = launch.files || [];
+    if (!handles.length) return;
+    const files = [];
+    for (const handle of handles) {
+      try { files.push(await handle.getFile()); } catch { /* (gone, or not readable) */ }
+    }
+    if (!files.length) return toast("Couldn't read that file.");
+    CB.folder = null;
+    setView("cabinet");
+    const p = await addDocuments(files.map((f) => [f]));
+    renderList();
+    if (p) {
+      openPaper(p.id);
+      toast(files.length > 1 ? `${files.length} documents added: give them titles, and file them.` : "In Documents: give it a title, and file it.");
+    }
+  });
+}
+
 async function afterLoad() {
   if (timer) { if (timer.runFrom) keepAwake(); renderTimer(); }
   openFromLabel();  // (a QR label's #location:<id>: inventory.js)
@@ -6168,12 +6192,14 @@ async function afterLoad() {
     history.replaceState(history.state, "", location.pathname);
     productFromLink(params.get("product_link"));
   }
-  // Shared to the file cabinet: the new paper, to file.
+  openLaunchedFiles();
+  if (params.get("open") === "pdf") history.replaceState(history.state, "", location.pathname);
+  // Shared to Documents: the new document, to file.
   if (params.get("shared_paper")) {
     history.replaceState(history.state, "", location.pathname);
     setView("cabinet");
     openPaper(Number(params.get("shared_paper")));
-    toast("In the file cabinet: give it a title, and file it.");
+    toast("In Documents: give it a title, and file it.");
   }
   if (params.get("shared_note")) {
     history.replaceState(history.state, "", location.pathname);

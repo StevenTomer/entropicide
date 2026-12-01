@@ -410,7 +410,7 @@ function noteMenuItems(n) {
     { label: n.pinned ? "Unpin" : "Pin", run: () => patchNote(n.id, { pinned: !n.pinned }) },
     { label: "Waypoint", toggle: true, checked: !!n.waypoint, run: () => patchNote(n.id, { waypoint: !n.waypoint }) },
     { label: n.archived_at ? "Unarchive" : "Archive", run: () => archiveNote(n.id, !n.archived_at) },
-    { label: n.folders?.length ? `Filed in ${n.folders.length} folder${n.folders.length > 1 ? "s" : ""}…` : "File in the file cabinet…",
+    { label: n.folders?.length ? `Filed in ${n.folders.length} folder${n.folders.length > 1 ? "s" : ""}…` : "File in Documents…",
       run: () => openNoteFiling(n) },
     { sep: true },
     { label: "Make it a task", run: () => convertTo(n.id, "task") },
@@ -1017,7 +1017,7 @@ function askShared(taskId) {
     <div class="share-choices">
       <button type="button" class="primary" data-to="inbox">📥 A task in the Inbox</button>
       <button type="button" data-to="note">📝 A new note</button>
-      <button type="button" data-to="cabinet">🗄 A paper in the file cabinet</button>
+      <button type="button" data-to="cabinet">📄 A document in Documents</button>
       ${S.data.journals.map((j) => `<button type="button" data-to="journal" data-journal="${j.id}">${j.icon ? ownIcon(j.icon, "journals", j.id) : "📓"} A new entry in “${h(j.name)}”</button>`).join("")}
     </div>
     <p class="muted small">Closing this leaves it in the Inbox. To stop being asked, choose a place in Settings → Sharing to Entropicide.</p>`;

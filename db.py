@@ -2,6 +2,7 @@ import hashlib
 import os
 import re
 import sqlite3
+import time
 
 from flask import g, current_app
 
@@ -544,15 +545,16 @@ CREATE TABLE IF NOT EXISTS document_tags (
     PRIMARY KEY (document_id, tag_id)
 );
 
--- Files attached to documents. Kept in the database (not as loose files) so they go when
--- their document or user does, and a backup of the database includes them. A file's bytes are
--- stored once (blobs) however many tasks have it, e.g. every copy of a repeating task;
--- the attachments_blob_gone trigger drops them when the last attachment goes.
+-- Files attached to documents (and products' pictures). A file's bytes are stored once
+-- (blobs) however many things have it, e.g. every copy of a repeating task: on disk, in the
+-- files folder beside the database, named by their sha256 (files_dir, put_blob). The
+-- attachments_blob_gone trigger drops a blob's row when the last thing using it goes, and
+-- sweep_files then removes its file. (Before, the bytes were in a data column here:
+-- blobs_to_files moved them out.)
 CREATE TABLE IF NOT EXISTS blobs (
     id     INTEGER PRIMARY KEY,
     sha256 TEXT NOT NULL UNIQUE,
-    size   INTEGER NOT NULL,
-    data   BLOB NOT NULL
+    size   INTEGER NOT NULL
 );
 {ATTACHMENTS}
 
@@ -735,12 +737,96 @@ def default_on_miss(repeat):
     return DEFAULT_ON_MISS.get(repeat, "replace")
 
 
+def files_dir_for(db_path):
+    """Where a database's files are kept: ENTROPICIDE_FILES_DIR, else files/ beside it."""
+    return os.environ.get("ENTROPICIDE_FILES_DIR") or os.path.join(os.path.dirname(os.path.abspath(db_path)), "files")
+
+
+def files_dir(conn):
+    return files_dir_for(conn.execute("PRAGMA database_list").fetchone()[2])
+
+
+def file_path(directory, sha):
+    """A file's place in a files folder (two levels of folders, so none gets too big)."""
+    return os.path.join(directory, sha[:2], sha[2:4], sha)
+
+
+def write_file(directory, data, sha=None):
+    """data saved as its file in directory (if it isn't there already), safely: written under
+    another name, flushed to disk, then renamed into place. Returns its sha256."""
+    sha = sha or hashlib.sha256(data).hexdigest()
+    path = file_path(directory, sha)
+    if os.path.exists(path) and os.path.getsize(path) == len(data):
+        return sha
+    os.makedirs(os.path.dirname(path), exist_ok=True)
+    tmp = f"{path}.{os.getpid()}.tmp"
+    with open(tmp, "wb") as f:
+        f.write(data)
+        f.flush()
+        os.fsync(f.fileno())
+    os.replace(tmp, path)
+    return sha
+
+
 def put_blob(conn, data):
-    """Store a file's bytes (once, however often they're attached); returns the blob id."""
-    sha = hashlib.sha256(data).hexdigest()
-    conn.execute("INSERT OR IGNORE INTO blobs (sha256, size, data) VALUES (?, ?, ?)",
-                 (sha, len(data), data))
+    """Store a file's bytes (once, however often they're attached): its file first, then its
+    row (so a row never names a file that isn't there). Returns the blob id."""
+    sha = write_file(files_dir(conn), data)
+    conn.execute("INSERT OR IGNORE INTO blobs (sha256, size) VALUES (?, ?)", (sha, len(data)))
     return conn.execute("SELECT id FROM blobs WHERE sha256 = ?", (sha,)).fetchone()[0]
+
+
+def blob_path(conn, blob_id):
+    """Where a blob's file is (None if there's no such blob)."""
+    row = conn.execute("SELECT sha256 FROM blobs WHERE id = ?", (blob_id,)).fetchone()
+    return row and file_path(files_dir(conn), row[0])
+
+
+SWEEP_AFTER = 3600  # seconds a file with no row is left (something may be being saved with it)
+
+
+def check_files(conn, sweep=False, older_than=SWEEP_AFTER):
+    """The files folder against the blobs table: (sha256s with a row but no file, files with no
+    row). sweep: remove the latter (and leftover .tmp files) once older_than seconds old."""
+    directory = files_dir(conn)
+    known = {r[0] for r in conn.execute("SELECT sha256 FROM blobs")}
+    on_disk, stray = set(), []
+    now = time.time()
+    for root, _dirs, names in os.walk(directory):
+        for name in names:
+            path = os.path.join(root, name)
+            if name.endswith(".tmp") or name not in known:
+                stray.append(path)
+            else:
+                on_disk.add(name)
+    removed = []
+    if sweep:
+        for path in stray:
+            try:
+                if now - os.path.getmtime(path) >= older_than:
+                    os.remove(path)
+                    removed.append(path)
+            except FileNotFoundError:
+                pass
+    return sorted(known - on_disk), [p for p in stray if p not in removed]
+
+
+def blobs_to_files(conn):
+    """Once: files' bytes were kept in blobs.data. Each is written out to its file (and checked
+    against its sha256), then the column goes and the database is made small again."""
+    if "data" not in {r["name"] for r in conn.execute("PRAGMA table_info(blobs)")}:
+        return False
+    directory = files_dir(conn)
+    for blob_id, sha, data in conn.execute("SELECT id, sha256, data FROM blobs").fetchall():
+        if data is None:
+            continue
+        if hashlib.sha256(data).hexdigest() != sha:
+            raise RuntimeError(f"File {blob_id} doesn't match its sha256; not moved (nothing changed).")
+        write_file(directory, data, sha)
+    conn.commit()
+    conn.execute("ALTER TABLE blobs DROP COLUMN data")
+    conn.commit()
+    return True
 
 
 def _is_table(conn, name):
@@ -1220,6 +1306,8 @@ def init_db(path):
     os.makedirs(os.path.dirname(os.path.abspath(path)), exist_ok=True)
     conn = connect(path)
     conn.executescript(SCHEMA)
+    # Files' bytes out of the database first (everything after stores them as files).
+    moved = blobs_to_files(conn)
     migrate(conn)
     allow_kinds(conn)
     conn.executescript(VIEWS)
@@ -1230,4 +1318,6 @@ def init_db(path):
     unify_states(conn)
     retire_buy_tasks(conn)
     conn.commit()
+    if moved:  # (the space the files took, given back)
+        conn.execute("VACUUM")
     conn.close()

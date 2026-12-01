@@ -29,7 +29,8 @@ OLD = """
     INSERT INTO project_links (project_id, other_id) VALUES (1, 2);
     INSERT INTO note_links (note_id, task_id) VALUES (1, 5);
     INSERT INTO note_links (note_id, project_id) VALUES (1, 2);
-    INSERT INTO blobs VALUES (1, 'a', 1, x'61'), (2, 'b', 1, x'62'), (3, 'c', 1, x'63');
+    INSERT INTO blobs VALUES (1, 'ca978112ca1bbdcafac231b39a23dc4da786eff8147c4e72b9807785afee48bb', 1, x'61'), (2, '3e23e8160039594a33894f6564e1b1348bbd7a0088d42c4acb73eeaed59c009d', 1, x'62'),
+        (3, '2e7d2c03a9507ae265ecf5b5356885a53393a2029d241394997265a1a25aefc6', 1, x'63');
     INSERT INTO attachments (id, user_id, task_id, name, mime, size, blob_id) VALUES (1, 1, 5, 'plan.txt', 'text/plain', 1, 1);
     INSERT INTO attachments (id, user_id, project_id, name, mime, size, blob_id) VALUES (2, 1, 1, 'deed.txt', 'text/plain', 1, 2);
     INSERT INTO attachments (id, user_id, note_id, name, mime, size, blob_id) VALUES (3, 1, 1, 'sage.png', 'image/png', 1, 3);

@@ -314,7 +314,7 @@ def test_old_items_become_products(tmp_path):
             (11, 2, 'bags', '', 1), (12, 2, '', '', 2);
         CREATE TABLE item_codes (inventory_id INTEGER, code TEXT, item_id INTEGER, PRIMARY KEY (inventory_id, code));
         INSERT INTO item_codes VALUES (1, '111', 10), (2, '111', 11), (2, '222', 12), (1, '333', 10);
-        INSERT INTO blobs (id, sha256, size, data) VALUES (5, 'abc', 3, x'616263');
+        INSERT INTO blobs (id, sha256, size) VALUES (5, 'ba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015ad', 3);
         INSERT INTO attachments (user_id, document_id, name, mime, size, blob_id) VALUES (1, 10, 'rice.jpg', 'image/jpeg', 3, 5);
     """)
     conn.commit()

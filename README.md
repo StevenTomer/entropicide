@@ -41,8 +41,8 @@ HTTPS (Caddy, nginx, Traefik…).
 3. Point your web server at `127.0.0.1:8000` (examples below), and sign in. Add other people
    from **Settings → Users**.
 
-Everything it keeps (the database, nightly backups in `data/backups`, and its secret key) is in
-the `data` folder next to `docker-compose.yml`: back that folder up.
+Everything it keeps (the database, its files in `data/files`, nightly backups in `data/backups`,
+and its secret key) is in the `data` folder next to `docker-compose.yml`: back that folder up.
 
 **Updating:** `docker compose pull && docker compose up -d`. The database is upgraded in place.
 
@@ -97,6 +97,7 @@ first is needed.
 | `SCRIPT_NAME` | The path it's served under, if not a whole site, e.g. `/tasks`. |
 | `TZ` | The server's time zone. Each user's own comes from their browser. |
 | `ENTROPICIDE_DATABASE` | The SQLite file (`/data/entropicide.db` in the container). |
+| `ENTROPICIDE_FILES_DIR` | Where attached files, pictures and scanned documents are kept (default: `files` beside the database). |
 | `ENTROPICIDE_BACKUP_DIR` | Where backups go (default: `backups` beside the data folder). |
 | `ENTROPICIDE_SECRET_KEY` | Signs sign-in cookies. If unset, one is made and kept in `secret_key` beside the database. |
 | `ENTROPICIDE_SECURE_COOKIES` | `0` to allow sign-in over plain HTTP (testing only). |
@@ -110,10 +111,14 @@ once its client is set; the Android download once an APK is in the APK folder.
 
 ## Backups
 
-The whole database (attachments included) is one SQLite file. Every night a consistent copy is
-saved as `backups/entropicide-YYYY-MM-DD.db.gz`, keeping the last 7 days, 4 Sundays and 12
-firsts of the month. Admins can also download a full backup from **Settings → Backups**, and
-everyone can download their own data (JSON, CSV and files) from **Settings → Your data**.
+Everything is one SQLite file plus a `files` folder beside it (attachments, pictures and
+scanned documents, each stored once, named by its SHA-256). Every night a consistent copy of the
+database is saved as `backups/entropicide-YYYY-MM-DD.db.gz`, with a list of the files it needs
+(`….files`); the files themselves go once into `backups/files`, hard-linked when they're on the
+same disk, so each backup only costs what's new. The last 7 days, 4 Sundays and 12 firsts of the
+month are kept, and files no kept backup needs are removed. Admins can also download a whole
+backup (database and files, as a `.zip`) from **Settings → Backups**, and everyone can download
+their own data (JSON, CSV and files) from **Settings → Your data**.
 
 ```sh
 docker compose exec entropicide manage list-backups
@@ -123,8 +128,10 @@ docker compose run --rm entropicide manage restore /data/backups/entropicide-202
 docker compose start entropicide
 ```
 
-A restore checks the file first and saves the data from just before it
-(`entropicide-before-restore-….db.gz`), so it can be undone the same way.
+A restore takes a `.db.gz` from the backups folder or a downloaded `.zip`. It checks the backup
+and that every file it needs is there first, and saves the data from just before it
+(`entropicide-before-restore-….db.gz`), so it can be undone the same way. `manage check-files`
+compares the files folder with the database (`--sweep` removes files nothing uses).
 
 ## Users
 

@@ -1343,8 +1343,11 @@ dialog.show-large:not([open]) { display: none; }
 .place-picker .pp-find { width: 100%; }
 .pp-list:empty { display: none; }
 .iv-place-line { margin: 0.25rem 0 0.5rem; }
-/* The file cabinet */
+/* Documents (the file cabinet) */
 .cb-folder-line { margin: 0.25rem 0 0.5rem; }
+label.cb-capture { display: inline-flex; align-items: center; cursor: pointer; background: var(--side);
+  border: 1px solid var(--line); border-radius: var(--radius); padding: 0.375rem 0.75rem; }
+label.cb-capture:hover { background: var(--hover); }
 label.cb-add-files { display: inline-flex; align-items: center; padding: 0.5rem 1rem; border-radius: var(--radius); cursor: pointer;
   background: var(--accent); color: var(--on-accent); font-size: 1rem; }
 .cb-row { display: flex; gap: 0.625rem; align-items: center; padding: 0.4375rem 0.25rem; border-bottom: 1px solid var(--line); }

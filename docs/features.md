@@ -61,9 +61,9 @@ In brief:
   - **Add to inventory / Use:** scan (camera, or a USB/Bluetooth scanner) or type a name, set the
     count, done.
   - **Running low:** below its minimum, a thing is on the Shopping page by itself.
-- **File cabinet:** papers (PDFs, photos, scans made into one PDF) with the date on them, who
-  they're from, tags and notes, in drawers and folders; a paper can be in several folders (links,
-  not copies), and notes and journal entries can be filed too. Renewal reminders become tasks;
+- **Documents** (a file cabinet): papers (PDFs, photos, scans made into one PDF, PDFs captured
+  from other apps or opened with Entropicide) with the date on them, who they're from, tags and
+  notes, in drawers and folders; a document can be in several folders (links, not copies), and notes and journal entries can be filed too. Renewal reminders become tasks;
   "keep until" lists what can be shredded. Drawers are shared with groups.
 - **Shopping:** a shopping list (shareable, one or several) with what's low in your inventories,
   one-offs and products you add; ⚡ critical things are in Focus too and turn Shopping red; ticking

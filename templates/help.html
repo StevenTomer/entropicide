@@ -35,7 +35,8 @@
       <li><a href="#review">Weekly review</a></li>
       <li><a href="#inventory">Inventory</a></li>
       <li><a href="#shopping">Shopping</a></li>
-      <li><a href="#cabinet">File cabinet</a></li>
+      <li><a href="#cabinet">Documents</a></li>
+      <li><a href="#pdfs">Getting PDFs in from other apps</a></li>
       <li><a href="#timeline">Timelines</a></li>
       <li><a href="#templates">Templates and recurring projects</a></li>
       <li><a href="#areas">Areas</a></li>
@@ -587,31 +588,48 @@
   </section>
 
   <section id="cabinet">
-    <h2>File cabinet</h2>
-    <p>The <strong>File cabinet</strong> keeps papers worth keeping: tax returns, insurance policies, warranties, manuals, medical
-      records, the house deed. Each paper has its files (PDFs, photos, scans), the date on it, who it's from, tags and notes.</p>
+    <h2>Documents</h2>
+    <p><strong>Documents</strong> is a file cabinet for papers worth keeping: tax returns, insurance policies, warranties, manuals,
+      medical records, the house deed. Each document has its files (PDFs, photos, scans), the date on it, who it's from, tags and notes.</p>
     <ul>
       <li><strong>Drawers and folders:</strong> the line at the top, <em>Drawer [Taxes|House|Car] Folder [2024|2025]</em>, shows
         what's filed in a drawer or folder (and in the folders inside it); <em>+</em> makes a drawer, or a folder in the chosen one.
         <em>Folders…</em> renames them, deletes them (what's filed there stays), and shares a drawer.</li>
-      <li><strong>Adding a paper:</strong> <em>＋ Add a paper</em> takes its files; <em>📷 Scan</em> photographs page after page, saved
-        as one PDF (tap <em>‹</em> on a page to move it earlier, ✕ to drop it). It's filed in the folder you're in. From the phone,
-        Share → Entropicide can put a PDF or photo straight into the cabinet (Settings → Sharing, or <em>Ask each time</em>).</li>
-      <li><strong>In more than one folder:</strong> a paper can be filed in several folders at once, as one paper (one copy of its
+      <li><strong>Adding a document:</strong> <em>＋ Add a document</em> takes its files; <em>📷 Scan</em> photographs page after page, saved
+        as one PDF (tap <em>‹</em> on a page to move it earlier, ✕ to drop it); <em>📄 Capture PDF</em> takes a PDF from another app
+        (see <a href="#pdfs">below</a>), each PDF a document. It's filed in the folder you're in. From the phone,
+        Share → Entropicide can put a PDF or photo straight into Documents (Settings → Sharing, or <em>Ask each time</em>).</li>
+      <li><strong>In more than one folder:</strong> a document can be filed in several folders at once, as one document (one copy of its
         files): <em>+ File in…</em> on its page. ✕ on a folder takes it out of that one only; filed nowhere, it's <em>Unfiled</em>.
         Moving it to the Trash takes it out of them all.</li>
-      <li><strong>Related to things in an inventory:</strong> on a paper's page, <em>+ A thing in an inventory…</em> ties it to
+      <li><strong>Related to things in an inventory:</strong> on a document's page, <em>+ A thing in an inventory…</em> ties it to
         what it's about (the dishwasher's manual, the TV's warranty, the ladder's receipt). The thing's details then list its
-        <em>Papers</em>, to open (and <em>+ A paper about it…</em> there does the same from that side).</li>
-      <li><strong>Notes and journal entries</strong> can be filed beside papers: a note's menu → <em>File in the file cabinet…</em>.
+        <em>Documents</em>, to open (and <em>+ A document about it…</em> there does the same from that side).</li>
+      <li><strong>Notes and journal entries</strong> can be filed beside documents: a note's menu → <em>File in Documents…</em>.
         They stay where they are too.</li>
       <li><strong>Dates:</strong> <em>Renews / expires on</em> puts “Renew: …” in your tasks, starting the number of days you choose
         before (and in Focus by the day); <em>Renewing soon</em> lists what's coming up. <em>Keep until</em> puts it under <em>Can be
         shredded</em> once that day's past.</li>
       <li><strong>Sharing</strong> is by drawer: everyone in the group sees what's filed in it (editors can change it and file it).
-        Filing a paper in your own drawers too stays private, and filing a note doesn't share the note. Only whoever added a paper
+        Filing a document in your own drawers too stays private, and filing a note doesn't share the note. Only whoever added a document
         can put it in the Trash.</li>
-      <li>Search (top right) finds papers by title, who it's from, notes, tags, folders and file names (and plurals).</li>
+      <li>Search (top right) finds documents by title, who it's from, notes, tags, folders and file names (and plurals).</li>
+    </ul>
+  </section>
+
+  <section id="pdfs">
+    <h2>Getting PDFs in from other apps</h2>
+    <p>Entropicide takes PDFs from any app by the usual means, so a scanner app (or any other) needs nothing special for it:</p>
+    <ul>
+      <li><strong>On a phone (Android):</strong> in the other app, <em>Share</em> → <em>Entropicide</em> (where it goes is set in
+        Settings → Sharing; choose Documents, or <em>Ask each time</em>). Or from Entropicide: <em>📄 Capture PDF</em> on the Documents
+        page asks the phone for a PDF, and lists every app that can give one (Files, Drive, and scanner apps that offer it: pick
+        one, scan, and the PDF comes back as a new document).</li>
+      <li><strong>On a computer (Windows, Linux, Mac):</strong> install Entropicide from Chrome or Edge (the install icon in the
+        address bar). Then right-click a PDF → <em>Open with</em> → <em>Entropicide</em> (or choose Entropicide in a scanner app's
+        <em>Open with…</em>), and it's a new document, ready to title and file. Or <em>📄 Capture PDF</em> and choose the file.</li>
+      <li><strong>Getting a PDF out:</strong> open it from a document's page and use the viewer's download or share button, or
+        Settings → Your data, which includes every document's files.</li>
     </ul>
   </section>
 
@@ -892,10 +910,11 @@
       <dt>Attachments</dt><dd>How much of your 1 GB you're using, and your largest files (click one's task to open it).</dd>
       <dt>Phone app</dt><dd>A link to the install page.</dd>
       <dt>Your data</dt><dd><strong>Download everything</strong> as a zip: all your tasks (including completed and trashed ones),
-        projects, areas, tags and links as <code>data.json</code>, your tasks as <code>tasks.csv</code> for a spreadsheet, and your attachments.</dd>
+        projects, areas, tags, links, notes, documents and inventories as <code>data.json</code>, your tasks as <code>tasks.csv</code> for a
+        spreadsheet, and all their files.</dd>
       <dt>Backups (admins only)</dt><dd>The server backs up everything every night, keeping the last 7 days, 4 Sundays and 12 month-starts;
         this shows when the last one was made (in red if it's more than two days old). <strong>Download a full backup now</strong>
-        to keep a copy on another computer, since the nightly ones are on the same disk as the app.</dd>
+        (a zip of the database and its files) to keep a copy on another computer, since the nightly ones are on the same disk as the app.</dd>
       <dt>Change password</dt><dd>At least 8 characters.</dd>
       <dt>Users (admins only)</dt><dd>Add people (each person's tasks are private), make them admins, disable them, reset passwords.</dd>
     </dl>

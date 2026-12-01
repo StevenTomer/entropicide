@@ -136,7 +136,8 @@ venv/bin/python manage.py create-user me --admin      # uses ./data/entropicide.
   ⚡ is `products.critical` or an entry's `critical`; critical things are in Focus
   (`shoppingFocusHtml`). Each user gets a first list ("Shopping") when /api/data is first read.
   `PRAGMA user_version` 5 retired the old "Shopping: …" projects and "Buy …" tasks.
-- **File cabinet** (`static/cabinet.js`): papers are a fifth document kind (`papers` view,
+- **File cabinet** (`static/cabinet.js`; users see it as **Documents**, and papers as "documents": the
+  code, API and tables keep `cabinet` / `papers`): papers are a fifth document kind (`papers` view,
   `paper_data`; `db.allow_kinds` rebuilds `documents`' kind CHECK when one's new). Drawers and
   folders are `cabinet_folders` (a drawer has no parent; every folder in a drawer has its group_id,
   kept so by app.py). What's filed is `folder_links` (folder, document): papers, notes and journal
@@ -144,10 +145,16 @@ venv/bin/python manage.py create-user me --admin      # uses ./data/entropicide.
   shared with you (`paper_row`, used by `owned("papers")`), not by `documents.group_id`; links are
   sent only for folders you see (`folders_of`). A paper's links with inventory things (`relate_items`, in
   `document_links`) are the paper's, as notes' links are the notes' (`set_related` leaves both). `renew_check` keeps one "Renew: …" task; scans are
-  JPEG pages made into a PDF by hand (`pdf_of_jpegs`). The folder line is inventory.js's picker,
+  JPEG pages made into a PDF by hand (`pdf_of_jpegs`). PDFs from other apps come only by standard
+  means (docs/integration.md): Capture PDF (a file input), the manifest's `file_handlers` with app.js
+  `openLaunchedFiles`, and the Share target. The folder line is inventory.js's picker,
   given `folderSource()` instead of an inventory's places (`placeSource`).
-- Attachments are blobs in the database (deduplicated by sha256), so the DB file is the
-  whole backup. Each is on one document; a picture placed in a text is `<img data-file="id">`,
+- Attachments (and product pictures) are files on disk, `files/ab/cd/<sha256>` beside the DB
+  (`ENTROPICIDE_FILES_DIR`), one per content; `blobs(id, sha256, size)` records them. `db.put_blob`
+  writes the file before its row; triggers drop rows nothing uses and `db.check_files(sweep=True)`
+  (nightly, with the backup) removes their files an hour later. Read through `db.blob_path` /
+  app.py `attachment_path`. Backups (backup.py) are the DB plus a manifest, with files kept once in
+  `backups/files` (hard links); `blobs_to_files` moved the old in-database bytes out. Each is on one document; a picture placed in a text is `<img data-file="id">`,
   and the browser adds the `src` (`showBody`).
 
 ## Style

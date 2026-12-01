@@ -5,7 +5,8 @@
     python manage.py list-users
     python manage.py backup              (entropicide-backup.timer runs this nightly)
     python manage.py list-backups
-    python manage.py restore FILE        (stop entropicide.service first)
+    python manage.py restore FILE        (stop entropicide.service first; a .db.gz, or a whole backup's .zip)
+    python manage.py check-files [--sweep]  (the files folder against the database)
 """
 import argparse
 import getpass
@@ -47,10 +48,14 @@ def main():
     sub.add_parser("list-backups")
     restore = sub.add_parser("restore")
     restore.add_argument("file")
+    check = sub.add_parser("check-files")
+    check.add_argument("--sweep", action="store_true", help="remove files nothing uses (an hour old or more)")
     args = parser.parse_args()
 
     if args.cmd in ("backup", "list-backups", "restore"):
         return backups(args)
+    if args.cmd == "check-files":
+        return check_files(args)
     db.init_db(DATABASE)
     conn = db.connect(DATABASE)
     if args.cmd == "create-user":
@@ -77,13 +82,37 @@ def main():
     conn.close()
 
 
+def check_files(args):
+    conn = db.connect(DATABASE)
+    try:
+        missing, stray = db.check_files(conn, sweep=args.sweep)
+    finally:
+        conn.close()
+    print(f"Files folder: {db.files_dir_for(DATABASE)}")
+    for sha in missing:
+        print(f"missing: {sha}")
+    for path in stray:
+        print(f"{'still there (under an hour old)' if args.sweep else 'not used'}: {path}")
+    print(f"{len(missing)} missing, {len(stray)} not used{' (after sweeping)' if args.sweep else ''}.")
+    if missing:
+        sys.exit(1)
+
+
 def backups(args):
     try:
         if args.cmd == "backup":
-            path, removed = backup.run(DATABASE, BACKUP_DIR)
+            path, removed, missing = backup.run(DATABASE, BACKUP_DIR)
             print(f"Backed up to {path} ({os.path.getsize(path) / 1e6:.1f} MB).")
             if removed:
                 print("Removed old backups: " + ", ".join(removed))
+            if missing:
+                print(f"Warning: {len(missing)} files the database names are missing (manage.py check-files).")
+            # (Nightly, too: the files nothing uses any more go.)
+            conn = db.connect(DATABASE)
+            try:
+                db.check_files(conn, sweep=True)
+            finally:
+                conn.close()
         elif args.cmd == "list-backups":
             found = backup.backups(BACKUP_DIR)
             for day, path in found:

@@ -5,6 +5,8 @@ Settings → Troubleshooting.
 
 ## Unreleased
 
+- **Papers related to inventory things:** a paper (a manual, a warranty, a receipt) can be tied to
+  the things it's about; a thing's details list its papers, to open.
 - **File cabinet:** a place for papers worth keeping, in drawers and folders. Add a paper's files, or
   scan its pages with the phone's camera into one PDF; give it the date on it, who it's from, tags and
   notes. A paper can be filed in more than one folder at once (one paper, not copies), and notes and

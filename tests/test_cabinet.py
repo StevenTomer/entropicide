@@ -159,3 +159,28 @@ def test_shared_to_the_cabinet(app, user_client):
     r = ann.post(f"/api/documents/{t}/convert", json={"to": "paper"}, headers=H)
     assert r.status_code == 201 and r.get_json()["title"] == "Receipt" and "folders" in r.get_json()
     assert ann.post(f"/api/documents/{p['id']}/convert", json={"to": "task"}, headers=H).status_code == 400
+
+
+def test_papers_related_to_inventory_things(user_client):
+    ann, bob = user_client("ann"), user_client("bob")
+    inv = ann.post("/api/inventories", json={"name": "House", "kind": "home"}, headers=H).get_json()["id"]
+    dishwasher = ann.post("/api/items", json={"name": "Dishwasher", "inventory_id": inv}, headers=H).get_json()["id"]
+    ladder = ann.post("/api/items", json={"name": "Ladder", "inventory_id": inv}, headers=H).get_json()["id"]
+    manual = paper(ann, title="Dishwasher manual", items=[dishwasher])
+    assert [(r["kind"], r["title"]) for r in manual["related"]] == [("item", "Dishwasher")]
+    # Both ways: the thing lists its papers.
+    items = {i["name"]: i for i in data(ann)["items"]}
+    assert [(r["kind"], r["title"]) for r in items["Dishwasher"]["related"]] == [("paper", "Dishwasher manual")]
+    # Changed, and taken off.
+    r = ann.patch(f"/api/papers/{manual['id']}", json={"items": [dishwasher, ladder]}, headers=H).get_json()
+    assert sorted(x["title"] for x in r["related"]) == ["Dishwasher", "Ladder"]
+    assert ann.patch(f"/api/papers/{manual['id']}", json={"items": []}, headers=H).get_json()["related"] == []
+    # Only things (that you can see).
+    task = ann.post("/api/tasks", json={"title": "Fix it"}, headers=H).get_json()["id"]
+    assert ann.patch(f"/api/papers/{manual['id']}", json={"items": [task]}, headers=H).status_code == 400
+    theirs = paper(bob, title="Bob's")
+    assert bob.patch(f"/api/papers/{theirs['id']}", json={"items": [dishwasher]}, headers=H).status_code == 404
+    # A thing's own changes (its related tasks) leave its papers alone.
+    ann.patch(f"/api/papers/{manual['id']}", json={"items": [dishwasher]}, headers=H)
+    ann.patch(f"/api/items/{dishwasher}", json={"related": []}, headers=H)
+    assert [r["title"] for r in {i["name"]: i for i in data(ann)["items"]}["Dishwasher"]["related"]] == ["Dishwasher manual"]

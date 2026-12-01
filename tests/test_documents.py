@@ -323,10 +323,11 @@ def test_areas(app, user_client):
 def test_timelines(app, user_client):
     client = user_client("ann", settings='{"timezone": "UTC"}')
     add = lambda **t: client.post("/api/tasks", json=t, headers=H).get_json()["id"]  # noqa: E731
-    house = client.post("/api/projects", json={"name": "House", "waypoint": True, "due_date": "2027-03-01"},
+    # (What's due is far ahead, so it stays after today's "done", whenever this runs.)
+    house = client.post("/api/projects", json={"name": "House", "waypoint": True, "due_date": "2100-03-01"},
                         headers=H).get_json()["id"]
-    roof = add(title="Fix the roof", due_date="2026-12-01", waypoint=True, project_id=house)
-    add(title="Buy nails", due_date="2026-11-20", project_id=house)  # (not a waypoint)
+    roof = add(title="Fix the roof", due_date="2099-12-01", waypoint=True, project_id=house)
+    add(title="Buy nails", due_date="2099-11-20", project_id=house)  # (not a waypoint)
     paint = add(title="Paint", start_date="2026-11-25", waypoint=True)
     client.patch(f"/api/tasks/{paint}", json={"completed": True}, headers=H)
     line = lambda q="": client.get("/api/timeline" + q).get_json()["items"]  # noqa: E731

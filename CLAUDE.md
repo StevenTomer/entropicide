@@ -142,7 +142,8 @@ venv/bin/python manage.py create-user me --admin      # uses ./data/entropicide.
   kept so by app.py). What's filed is `folder_links` (folder, document): papers, notes and journal
   entries, several folders each, like hard links. A paper is seen by its owner or through a folder
   shared with you (`paper_row`, used by `owned("papers")`), not by `documents.group_id`; links are
-  sent only for folders you see (`folders_of`). `renew_check` keeps one "Renew: …" task; scans are
+  sent only for folders you see (`folders_of`). A paper's links with inventory things (`relate_items`, in
+  `document_links`) are the paper's, as notes' links are the notes' (`set_related` leaves both). `renew_check` keeps one "Renew: …" task; scans are
   JPEG pages made into a PDF by hand (`pdf_of_jpegs`). The folder line is inventory.js's picker,
   given `folderSource()` instead of an inventory's places (`placeSource`).
 - Attachments are blobs in the database (deduplicated by sha256), so the DB file is the

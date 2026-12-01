@@ -865,8 +865,9 @@ def set_related(kind, item_id, ids):
     others = checked_ids(ids, ("task", "project"), "related")
     if item_id in others:
         raise ValueError(f"A {kind} can't be related to itself.")
-    conn.execute("DELETE FROM document_links WHERE (a = ? AND b IN (SELECT id FROM documents WHERE kind != 'note')) "
-                 "OR (b = ? AND a IN (SELECT id FROM documents WHERE kind != 'note'))", (item_id, item_id))
+    # (Links with notes are the notes', and links with papers the papers': kept here.)
+    conn.execute("DELETE FROM document_links WHERE (a = ? AND b IN (SELECT id FROM documents WHERE kind NOT IN ('note', 'paper'))) "
+                 "OR (b = ? AND a IN (SELECT id FROM documents WHERE kind NOT IN ('note', 'paper')))", (item_id, item_id))
     conn.executemany("INSERT OR IGNORE INTO document_links (a, b) VALUES (?, ?)",
                      [(min(item_id, o), max(item_id, o)) for o in others])
 
@@ -4485,8 +4486,28 @@ def write_paper(data, row=None):
         file_document(paper_id, data["folders"])
     if isinstance(data.get("tags"), list):
         set_tags(paper_id, data["tags"])
+    if "items" in data:
+        relate_items(paper_id, data["items"])
     renew_check(paper_id)
     return paper_id
+
+
+def relate_items(paper_id, item_ids):
+    """The inventory things a paper is related to (its manual, warranty, receipt): items g.user
+    sees (by id). Links go both ways; a paper's links with things are the paper's. Not committed."""
+    conn = db.get_db()
+    if not isinstance(item_ids, list) or len(item_ids) > 200:
+        raise ValueError("items is a list of the inventory things it's about.")
+    keep = []
+    for i in dict.fromkeys(int(x) for x in item_ids):
+        if kind_of(i) != "item":
+            raise ValueError("Papers are related to things in an inventory here.")
+        can_see("items", i)
+        keep.append(i)
+    conn.execute("DELETE FROM document_links WHERE (a = ? AND b IN (SELECT id FROM documents WHERE kind = 'item')) "
+                 "OR (b = ? AND a IN (SELECT id FROM documents WHERE kind = 'item'))", (paper_id, paper_id))
+    for i in keep:
+        link(paper_id, i)
 
 
 @app.post("/api/papers")

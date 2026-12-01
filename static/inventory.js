@@ -1424,6 +1424,10 @@ function openItem(id) {
       ? `Lent to <b>${h(it.lent_to)}</b>${it.lent_on ? ` on ${h(fmtDate(it.lent_on))}` : ""}. <button type="button" class="ii-returned">It's back</button>`
       : `<button type="button" class="ii-lend-btn">Lend it…</button>`}</div>`}
     <label>Tags <input data-f="tags" value="${h(it.tags.join(", "))}" placeholder="comma, separated"></label>
+    <div class="cb-filing ii-papers"><span class="ii-place-head">Papers</span>
+      ${(it.related || []).filter((r) => r.kind === "paper").map((r) => `<button type="button" class="cb-chip link ii-open-paper" data-paper="${r.id}"
+        title="Open it">📄 ${h(r.title || "Untitled")}</button>`).join("") || '<span class="muted small">None (its manual, warranty, receipt …).</span>'}
+      <button type="button" class="link ii-link-paper">+ A paper about it…</button></div>
     ${it.used_up ? "" : `<div class="ii-files">${files.map((f) => `<a href="${h(fileUrl(f))}" target="_blank" rel="noopener">📎 ${h(f.name)}</a>`).join(" ")}
       <label class="link small">+ A receipt, manual or photo<input type="file" hidden></label></div>`}
     <p class="ii-foot"><button type="button" class="danger ii-delete">Move to trash</button></p>`;
@@ -1465,6 +1469,17 @@ async function itemChanged(e) {
 async function itemClicked(e) {
   const b = e.target.closest("button"), id = Number($("#item-dialog").dataset.item), it = itemById(id);
   if (!b || !it) return;
+  if (b.classList.contains("ii-open-paper")) {
+    const p = Number(b.dataset.paper);
+    if (!paperById(p)) return toast("That paper is in a drawer you don't see.");
+    $("#item-dialog").close();
+    return openPaper(p);
+  }
+  if (b.classList.contains("ii-link-paper")) {
+    if (!(S.data.papers || []).length) return toast("No papers yet: add one in the File cabinet first.");
+    if (await linkPaperTo(id)) openItem(id);
+    return;
+  }
   if (b.classList.contains("ii-less") || b.classList.contains("ii-more")) {
     return saveItem(id, { quantity: Math.max(0, it.quantity + (b.classList.contains("ii-more") ? 1 : -1)) });
   }

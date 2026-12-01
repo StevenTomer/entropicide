@@ -166,6 +166,11 @@ function openPaper(id) {
     </div>
     <datalist id="pp-froms">${froms.map((x) => `<option value="${h(x)}">`).join("")}</datalist>
     ${filingHtml(p)}
+    <div class="cb-filing cb-related"><span class="ii-place-head">Related to</span>
+      ${(p.related || []).filter((r) => r.kind === "item").map((r) => `<span class="cb-chip"><button type="button" class="link cb-open-item" data-item="${r.id}"
+        title="Open it">📦 ${h(r.title)}</button><button type="button" class="icon cb-unrelate" data-item="${r.id}" aria-label="Not related">✕</button></span>`).join("")
+        || '<span class="muted small">No things in an inventory.</span>'}
+      <button type="button" class="link cb-relate">+ A thing in an inventory…</button></div>
     <div class="two">
       <label title="A reminder task comes that many days before">Renews / expires on <input type="date" data-f="renews_on" value="${h(p.renews_on || "")}"></label>
       <label>Remind me (days before) <input type="number" min="0" max="365" data-f="remind_days" value="${p.remind_days ?? 30}"></label>
@@ -248,6 +253,22 @@ async function paperClicked(e) {
     return;
   }
   if (b.classList.contains("cb-file-in")) { if (await fileIn(p, "paper")) openPaper(id); return; }
+  const related = (p.related || []).filter((r) => r.kind === "item").map((r) => r.id);
+  if (b.classList.contains("cb-relate")) {
+    const thing = await pickFrom("Related to which thing?", "Find a thing (dishwasher, ladder …)", (S.data.items || []).filter((i) => !related.includes(i.id))
+      .map((i) => ({ id: i.id, title: i.brand ? `${i.brand} ${i.name}` : i.name, sub: [inventoryById(i.inventory_id)?.name, placePath(i.location_id)].filter(Boolean).join(" · ") })));
+    if (thing && await savePaper(id, { items: [...related, thing] })) { await refresh(); openPaper(id); }
+    return;
+  }
+  if (b.classList.contains("cb-unrelate")) {
+    if (await savePaper(id, { items: related.filter((x) => x !== Number(b.dataset.item)) })) { await refresh(); openPaper(id); }
+    return;
+  }
+  if (b.classList.contains("cb-open-item")) {
+    if (!itemById(Number(b.dataset.item))) return toast("That thing is in an inventory you don't see.");
+    $("#paper-dialog").close();
+    return openItem(Number(b.dataset.item));
+  }
   if (b.classList.contains("cb-unfile")) {
     if (await setFolders(p, "paper", p.folders.filter((f) => f !== Number(b.dataset.folder)))) openPaper(id);
     return;
@@ -257,6 +278,48 @@ async function paperClicked(e) {
     $("#paper-dialog").close();
     toast("Moved to trash.", async () => { await api("PATCH", `/papers/${id}`, { deleted: false }); await refresh(); });
   }
+}
+
+// Chooses one of choices ([{id, title, sub}]) by searching (title and sub, plural-blind):
+// resolves to its id, or null.
+function pickFrom(title, placeholder, choices) {
+  return new Promise((done) => {
+    const dlg = document.createElement("dialog");
+    dlg.className = "place-picker";
+    let result = null;
+    dlg.innerHTML = `<form method="dialog" class="dlg-head"><h2>${h(title)}</h2><button class="icon" aria-label="Close">✕</button></form>
+      <input class="pp-find" placeholder="${h(placeholder)}" aria-label="${h(placeholder)}" autocomplete="off">
+      <ul class="plain pp-list"></ul>`;
+    document.body.append(dlg);
+    const draw = (q) => {
+      const words = fold(q).split(/\s+/).filter(Boolean);
+      const found = choices.filter((c) => words.every((w) => textHas(fold(`${c.title} ${c.sub || ""}`), w)))
+        .sort((a, b) => natural(a.title, b.title)).slice(0, 30);
+      $(".pp-list", dlg).innerHTML = found.map((c) => `<li><button type="button" class="pp-place" data-id="${c.id}"><b>${h(c.title)}</b>${
+        c.sub ? ` <span class="muted small">${h(c.sub)}</span>` : ""}</button></li>`).join("") || '<li class="muted">Nothing is called that.</li>';
+    };
+    draw("");
+    dlg.addEventListener("input", (e) => draw(e.target.value));
+    dlg.addEventListener("click", (e) => {
+      const b = e.target.closest(".pp-place");
+      if (b) { result = Number(b.dataset.id); dlg.close(); }
+    });
+    dlg.addEventListener("close", () => { dlg.remove(); done(result); });
+    dlg.showModal();
+    $(".pp-find", dlg).focus();
+  });
+}
+
+// From an inventory thing's details: a paper about it (its manual, warranty, receipt).
+async function linkPaperTo(itemId) {
+  const p = await pickFrom("Which paper is about it?", "Find a paper (manual, warranty …)", (S.data.papers || [])
+    .filter((x) => !(x.related || []).some((r) => r.id === itemId))
+    .map((x) => ({ id: x.id, title: x.title || "Untitled", sub: [x.from_whom, ...x.folders.map(folderPath)].filter(Boolean).join(" · ") })));
+  if (!p) return false;
+  const paper = paperById(p), items = (paper.related || []).filter((r) => r.kind === "item").map((r) => r.id);
+  if (!await api("PATCH", `/papers/${p}`, { items: [...items, itemId] })) return false;
+  await refresh();
+  return true;
 }
 
 // ---- adding papers: files, or pages scanned ----

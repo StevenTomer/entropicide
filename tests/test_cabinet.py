@@ -1,5 +1,5 @@
-"""The file cabinet: drawers and folders, papers filed in more than one (as hard links), notes
-filed beside them, sharing by drawer, renewal reminders, scanning pages to a PDF."""
+"""The file cabinet: folders, papers filed in more than one (as hard links), notes filed beside
+them, sharing folders, renewal reminders, scanning pages to a PDF."""
 import io
 import re
 
@@ -68,7 +68,7 @@ def test_notes_and_entries_filed_beside_papers(user_client):
     assert ann.put(f"/api/documents/{task}/folders", json={"folders": [car]}, headers=H).status_code == 400
 
 
-def test_sharing_by_drawer(user_client):
+def test_sharing_a_folder(user_client):
     ann, bob, cat, dan, gid = family(user_client)
     house, mine = folder(ann, "House"), folder(ann, "Ann's own")
     deeds = folder(ann, "Deeds", house)
@@ -76,13 +76,13 @@ def test_sharing_by_drawer(user_client):
     private_note = ann.post("/api/notes", json={"title": "Private"}, headers=H).get_json()["id"]
     ann.put(f"/api/documents/{private_note}/folders", json={"folders": [deeds]}, headers=H)
     assert data(bob)["papers"] == [] and data(bob)["cabinet_folders"] == []
-    # Sharing the drawer shares it and its folders, and what's filed in them.
+    # Sharing a folder shares it and its folders, and what's filed in them.
     ann.patch(f"/api/cabinet/folders/{house}", json={"group_id": gid}, headers=H)
     d = data(bob)
     assert {f["name"] for f in d["cabinet_folders"]} == {"House", "Deeds"}
     assert [x["title"] for x in d["papers"]] == ["House deed"] and d["papers"][0]["folders"] == [deeds]  # (not Ann's own)
     assert "Private" not in [n["title"] for n in d["notes"]]  # (filing a note doesn't share it)
-    # A new folder in a shared drawer is shared too.
+    # A new folder in a shared folder is shared too.
     bob_folder = folder(bob, "Bob's", house)
     assert bob_folder in [f["id"] for f in data(ann)["cabinet_folders"]]
     # Bob (an editor) changes it and files it; Cat (a viewer) only looks; Dan can't see it.
@@ -91,14 +91,40 @@ def test_sharing_by_drawer(user_client):
     assert sorted(data(ann)["papers"][0]["folders"]) == sorted([deeds, mine, bob_folder])  # (Ann's own link kept)
     assert cat.patch(f"/api/papers/{p['id']}", json={"title": "X"}, headers=H).status_code == 403
     assert dan.patch(f"/api/papers/{p['id']}", json={"title": "X"}, headers=H).status_code == 404
-    # Only Ann puts it in the trash; only Ann shares the drawer.
+    # Only Ann puts it in the trash; only Ann shares the folder.
     assert bob.patch(f"/api/papers/{p['id']}", json={"deleted": True}, headers=H).status_code == 400
     assert bob.patch(f"/api/cabinet/folders/{house}", json={"group_id": None}, headers=H).status_code == 400
-    # Its files, through the shared drawer.
+    # Its files, through the shared folder.
     r = ann.post(f"/api/papers/{p['id']}/attachments", data={"file": (io.BytesIO(b"%PDF-1.4 deed"), "deed.pdf")},
                  headers=H, content_type="multipart/form-data")
     fid = r.get_json()["attachments"][0]["id"]
     assert bob.get(f"/api/attachments/{fid}").status_code == 200 and dan.get(f"/api/attachments/{fid}").status_code == 404
+
+
+def test_any_folder_can_be_shared_and_moved(user_client):
+    ann, bob, cat, dan, gid = family(user_client)
+    house = folder(ann, "House")
+    deeds, repairs = folder(ann, "Deeds", house), folder(ann, "Repairs", house)
+    old = folder(ann, "2019", deeds)
+    # A folder inside another is shared on its own (with the folders in it): Bob sees it at the top.
+    assert ann.patch(f"/api/cabinet/folders/{deeds}", json={"group_id": gid}, headers=H).status_code == 200
+    seen = {f["name"]: f for f in data(bob)["cabinet_folders"]}
+    assert set(seen) == {"Deeds", "2019"} and seen["Deeds"]["parent_id"] == house  # (a parent Bob doesn't see)
+    # Only whoever made it shares it, even an editor can't.
+    assert bob.patch(f"/api/cabinet/folders/{old}", json={"group_id": None}, headers=H).status_code == 400
+    # Renamed and moved to the top (by Bob, an editor): it keeps its sharing.
+    assert bob.patch(f"/api/cabinet/folders/{deeds}", json={"name": "Deeds and titles", "parent_id": None}, headers=H).status_code == 200
+    f = {x["id"]: x for x in data(ann)["cabinet_folders"]}
+    assert f[deeds]["name"] == "Deeds and titles" and f[deeds]["parent_id"] is None and f[deeds]["group_id"] == gid
+    # Moved into Ann's private folder, it keeps its own sharing; into a shared one, takes that one's.
+    ann.patch(f"/api/cabinet/folders/{deeds}", json={"parent_id": repairs}, headers=H)
+    assert {x["id"]: x for x in data(ann)["cabinet_folders"]}[old]["group_id"] == gid
+    ann.patch(f"/api/cabinet/folders/{deeds}", json={"parent_id": None}, headers=H)
+    ann.patch(f"/api/cabinet/folders/{repairs}", json={"parent_id": deeds}, headers=H)
+    assert repairs in [x["id"] for x in data(bob)["cabinet_folders"]]
+    # Cat (a viewer) and Dan can't move or rename it.
+    assert cat.patch(f"/api/cabinet/folders/{deeds}", json={"name": "X"}, headers=H).status_code == 403
+    assert dan.patch(f"/api/cabinet/folders/{deeds}", json={"name": "X"}, headers=H).status_code == 404
 
 
 def test_a_renewal_reminder(user_client):
@@ -184,3 +210,81 @@ def test_papers_related_to_inventory_things(user_client):
     ann.patch(f"/api/papers/{manual['id']}", json={"items": [dishwasher]}, headers=H)
     ann.patch(f"/api/items/{dishwasher}", json={"related": []}, headers=H)
     assert [r["title"] for r in {i["name"]: i for i in data(ann)["items"]}["Dishwasher"]["related"]] == ["Dishwasher manual"]
+
+
+def test_tasks_about_a_paper(user_client):
+    ann, bob, cat, dan, gid = family(user_client)
+    task = lambda c, title: c.post("/api/tasks", json={"title": title}, headers=H).get_json()["id"]  # noqa: E731
+    related = lambda c, tid: next(t for t in data(c)["tasks"] if t["id"] == tid)["related"]  # noqa: E731
+    house = folder(ann, "House")
+    p = paper(ann, title="Roof warranty", folders=[house])
+    call, fix = task(ann, "Call the roofer"), task(ann, "Fix the gutter")
+    # Linked from the paper: both ways (the task lists it, kind paper).
+    r = ann.patch(f"/api/papers/{p['id']}", json={"tasks": [call, fix]}, headers=H).get_json()
+    assert sorted(x["id"] for x in r["related"] if x["kind"] == "task") == sorted([call, fix])
+    assert [(x["id"], x["kind"]) for x in related(ann, call)] == [(p["id"], "paper")]
+    # A task's own Related to (tasks and projects) leaves its papers alone.
+    ann.patch(f"/api/tasks/{call}", json={"related": [fix]}, headers=H)
+    assert {x["kind"] for x in related(ann, call)} == {"paper", "task"}
+    # Only tasks and projects.
+    assert ann.patch(f"/api/papers/{p['id']}", json={"tasks": [p["id"]]}, headers=H).status_code == 400
+    # Shared through its folder: Bob (an editor) links his own task (he gives only what he sees:
+    # Ann's links stay); Ann's later change keeps his (she doesn't see it either).
+    ann.patch(f"/api/cabinet/folders/{house}", json={"group_id": gid}, headers=H)
+    bobs = task(bob, "Bob checks the attic")
+    assert bob.patch(f"/api/papers/{p['id']}", json={"tasks": [bobs]}, headers=H).status_code == 200
+    assert [x["id"] for x in related(bob, bobs)] == [p["id"]]
+    assert {x["id"] for x in data(ann)["papers"][0]["related"]} == {call, fix}
+    ann.patch(f"/api/papers/{p['id']}", json={"tasks": [call]}, headers=H)
+    assert [x["id"] for x in related(bob, bobs)] == [p["id"]]
+    assert {x["id"] for x in data(ann)["papers"][0]["related"]} == {call}
+    # Cat only looks; Dan can't.
+    assert cat.patch(f"/api/papers/{p['id']}", json={"tasks": []}, headers=H).status_code == 403
+    assert dan.patch(f"/api/papers/{p['id']}", json={"tasks": []}, headers=H).status_code == 404
+
+
+def test_starred_papers_are_each_ones_own(user_client):
+    ann, bob, cat, dan, gid = family(user_client)
+    house = folder(ann, "House")
+    ann.patch(f"/api/cabinet/folders/{house}", json={"group_id": gid}, headers=H)
+    p = paper(ann, title="Deed", folders=[house])
+    assert p["starred"] is False
+    # Cat only looks, but stars it for herself; Ann's isn't starred.
+    r = cat.put(f"/api/papers/{p['id']}/star", json={"starred": True}, headers=H)
+    assert r.status_code == 200 and r.get_json()["starred"] is True
+    assert data(cat)["papers"][0]["starred"] is True and data(ann)["papers"][0]["starred"] is False
+    cat.put(f"/api/papers/{p['id']}/star", json={"starred": False}, headers=H)
+    assert data(cat)["papers"][0]["starred"] is False
+    assert dan.put(f"/api/papers/{p['id']}/star", json={"starred": True}, headers=H).status_code == 404
+
+
+def test_a_papers_citation(user_client):
+    ann = user_client("ann")
+    p = paper(ann, title="Roofing basics", citation="  Smith, J. (2020). Roofing Basics. Acme Press. ")
+    assert p["citation"] == "Smith, J. (2020). Roofing Basics. Acme Press."
+    ann.patch(f"/api/papers/{p['id']}", json={"citation": ""}, headers=H)
+    assert data(ann)["papers"][0]["citation"] == ""
+
+
+def test_notes_about_a_paper(user_client):
+    ann, bob, cat, dan, gid = family(user_client)
+    house = folder(ann, "House")
+    ann.patch(f"/api/cabinet/folders/{house}", json={"group_id": gid}, headers=H)
+    p = paper(ann, title="Roof warranty", folders=[house])
+    note = lambda c, **f: c.post("/api/notes", json=f, headers=H).get_json()  # noqa: E731
+    papers_of = lambda c, nid: [r["id"] for r in next(n for n in data(c)["notes"] if n["id"] == nid)["related"] if r["kind"] == "paper"]  # noqa: E731
+    # A note made about it, and one linked after.
+    n1 = note(ann, title="Reading notes", papers=[p["id"]])
+    assert papers_of(ann, n1["id"]) == [p["id"]]
+    t = ann.post("/api/tasks", json={"title": "Call roofer"}, headers=H).get_json()["id"]
+    # The note's own Related to (tasks) leaves its documents alone.
+    ann.patch(f"/api/notes/{n1['id']}", json={"related": [t]}, headers=H)
+    assert papers_of(ann, n1["id"]) == [p["id"]]
+    # Bob's private note about the shared paper: his alone (Ann doesn't get the note).
+    n2 = note(bob, title="Bob's thoughts", papers=[p["id"]])
+    assert papers_of(bob, n2["id"]) == [p["id"]] and n2["id"] not in [n["id"] for n in data(ann)["notes"]]
+    # Dan can't link it (he doesn't see it); unlinking works.
+    assert dan.post("/api/notes", json={"title": "x", "papers": [p["id"]]}, headers=H).status_code in (400, 404)
+    ann.patch(f"/api/notes/{n1['id']}", json={"papers": []}, headers=H)
+    assert papers_of(ann, n1["id"]) == []
+    assert ann.patch(f"/api/notes/{n1['id']}", json={"papers": [t]}, headers=H).status_code == 400

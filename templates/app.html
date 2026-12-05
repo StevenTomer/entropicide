@@ -90,13 +90,17 @@
     <p class="muted small pal-foot">↑↓ to choose · Enter to go · Esc to close</p>
   </dialog>
   <dialog id="viewer" aria-label="File viewer">
+    <button type="button" class="viewer-quote" hidden title="Copy the selected text with where it's from (Ctrl+Shift+C)">❝ Copy as quotation</button>
+    <div class="viewer-menu" hidden role="menu"><button type="button" role="menuitem" data-copy="plain">Copy</button>
+      <button type="button" role="menuitem" data-copy="quote">Copy as quotation</button></div>
     <div class="viewer-bar">
       <span class="viewer-name"></span>
       <span class="viewer-count muted small"></span>
       <button type="button" class="icon viewer-step" data-step="-1" title="Previous file (←)" aria-label="Previous file">‹</button>
       <button type="button" class="icon viewer-step" data-step="1" title="Next file (→)" aria-label="Next file">›</button>
-      <button type="button" class="icon viewer-zoom" data-zoom="0.8" title="Zoom out (−)" aria-label="Zoom out">−</button>
-      <button type="button" class="icon viewer-zoom" data-zoom="1.25" title="Zoom in (+)" aria-label="Zoom in">+</button>
+      <button type="button" class="link viewer-notes" hidden title="Notes about this document: open them, or start one">📝 Notes</button>
+      <button type="button" class="link viewer-native" hidden title="Open it in the browser's (or device's) own PDF viewer: search, print …">↗ PDF viewer</button>
+      <button type="button" class="link viewer-details" hidden title="Its page: details, folders, tasks">ⓘ Details</button>
       <a class="viewer-save" title="Download" aria-label="Download">⤓</a>
       <button type="button" class="icon viewer-close" title="Close (Esc)" aria-label="Close">✕</button>
     </div>
@@ -110,14 +114,15 @@
       <label>Name <input name="name" required maxlength="200"></label>
       <label class="link-only">Web address <input name="url" type="url"></label>
       <label>Folder <select name="parent"></select></label>
-      <label class="check link-only"><input type="checkbox" name="starred"> Show in the toolbar</label>
-      <div class="link-only link-icon">
+      <label class="check"><input type="checkbox" name="starred"> Show in the toolbar</label>
+      <div class="link-icon">
         <span class="icon-slot"></span>
         <label class="link-label">Upload icon…<input type="file" accept=".svg,image/svg+xml" class="link-icon-file" hidden></label>
         <button type="button" class="link link-icon-url">From URL…</button>
         <button type="button" class="link link-icon-remove">Remove icon</button>
       </div>
-      <p class="link-only muted small">With an icon (an SVG), the toolbar shows just the icon; the name shows when you point at it.</p>
+      <p class="muted small">With an icon (an SVG), the toolbar shows just the icon; the name shows when you point at it. A folder
+        on the toolbar is a menu of the links in it.</p>
       <div class="dlg-actions">
         <button value="cancel" formnovalidate>Cancel</button>
         <button value="ok" class="primary">Save</button>

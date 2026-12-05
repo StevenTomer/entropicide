@@ -178,6 +178,24 @@ button.icon { background: none; border: none; padding: 0.25rem 0.5rem; color: va
 #toolbar .tb-calendar:hover { color: var(--accent); border-color: var(--accent); }
 #toolbar .tb-calendar.active { background: var(--accent-soft); border-color: var(--accent); }
 #toolbar .tb-calendar svg { width: 1.125rem; height: 1.125rem; }
+/* A starred folder on the toolbar, and its menu. */
+#toolbar .tb-folder { flex-shrink: 0; padding: 0.1875rem 0.6875rem; border-radius: 0.75rem; border: 1px solid var(--line);
+  background: var(--bg); color: var(--text); font-size: 0.8125rem; white-space: nowrap; cursor: pointer; }
+#toolbar .tb-folder { display: flex; align-items: center; gap: 0.25rem; }
+#toolbar .tb-folder-icon { padding: 0.1875rem 0.4375rem; }
+#toolbar .tb-folder img { width: 1.125rem; height: 1.125rem; object-fit: contain; display: block; }
+.link-name .folder-icon, .tb-menu-head .folder-icon { display: inline-block; vertical-align: -0.1875rem; }
+#toolbar .tb-folder:hover, #toolbar .tb-folder[aria-expanded] { border-color: var(--accent); color: var(--accent); }
+dialog.tb-menu { position: fixed; margin: 0; z-index: 60; min-width: 13rem; max-width: min(22rem, calc(100vw - 1rem));
+  max-height: min(28rem, calc(100vh - 6rem)); overflow-y: auto; padding: 0.25rem 0; border: 1px solid var(--line);
+  border-radius: var(--radius); background: var(--panel); color: var(--text); box-shadow: 0 6px 24px rgb(0 0 0 / 0.18); }
+.tb-menu a { display: flex; align-items: center; gap: 0.5rem; padding: 0.375rem 0.75rem; color: var(--text);
+  text-decoration: none; font-size: 0.875rem; }
+.tb-menu a span:last-child { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.tb-menu a:hover, .tb-menu a:focus-visible { background: var(--hover); color: var(--accent); outline: none; }
+.tb-menu img, .tb-menu .tb-menu-dot { width: 1rem; height: 1rem; object-fit: contain; flex-shrink: 0; font-size: 0.75rem; text-align: center; }
+.tb-menu-head { padding: 0.5rem 0.75rem 0.125rem; font-size: 0.75rem; color: var(--muted); font-weight: 600; }
+.tb-menu p { margin: 0.5rem 0.75rem; }
 .text-size .ts-value { min-width: 3.5em; text-align: center; }
 
 /* Links page */
@@ -340,8 +358,8 @@ body.is-dragging-link .link-end { display: block; }
 .viewer-body > img { max-width: 100%; max-height: 100%; object-fit: contain; cursor: zoom-in; }
 .viewer-body.full { display: block; }
 .viewer-body.full > img { max-width: none; max-height: none; cursor: zoom-out; }
-.viewer-body.pdf { display: block; padding: 0.5rem; text-align: center; }
-.viewer-body.pdf canvas { display: block; margin: 0 auto 0.5rem; background: #fff; box-shadow: 0 1px 4px #000; }
+.viewer-body.pdf { display: block; padding: 0; overflow: hidden; }
+.viewer-body.pdf .pdf-frame { display: block; width: 100%; height: 100%; border: none; background: #fff; }
 .viewer-body .muted { color: #aaa; padding: 1rem; }
 .viewer-body .muted a { color: #8ab4ff; }
 .viewer-text { align-self: stretch; flex: 1; margin: 0; padding: 1rem; background: var(--bg); color: var(--text);
@@ -1343,6 +1361,12 @@ dialog.show-large:not([open]) { display: none; }
 .place-picker .pp-find { width: 100%; }
 .pp-list:empty { display: none; }
 .iv-place-line { margin: 0.25rem 0 0.5rem; }
+.iv-place-line > summary { cursor: pointer; display: flex; align-items: center; gap: 0.375rem; padding: 0.25rem 0;
+  font-size: 0.875rem; color: var(--muted); list-style: none; }
+.iv-place-line > summary::-webkit-details-marker { display: none; }
+.iv-place-line > summary::after { content: "▸"; font-size: 0.75rem; }
+.iv-place-line[open] > summary::after { content: "▾"; }
+.iv-place-line .iv-place-now { color: var(--text); font-weight: 600; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 /* Documents (the file cabinet) */
 .cb-folder-line { margin: 0.25rem 0 0.5rem; }
 label.cb-capture { display: inline-flex; align-items: center; cursor: pointer; background: var(--side);
@@ -1354,6 +1378,14 @@ label.cb-add-files { display: inline-flex; align-items: center; padding: 0.5rem 
 .cb-row .row-body { flex: 1; min-width: 0; }
 .cb-row .cb-open { color: var(--text); text-align: left; font-size: 0.95rem; }
 .cb-thumb { cursor: pointer; }
+.cb-row.dragging { opacity: .4; }
+.cb-row.picked { background: var(--accent-soft); }
+.cb-star { color: var(--muted); font-size: 1.1rem; }
+.cb-star.on { color: #e0a800; }
+.cb-selbar { display: flex; flex-wrap: wrap; gap: 0.5rem; align-items: center; padding: 0.375rem 0.5rem; margin: 0.25rem 0;
+  border-radius: 6px; background: var(--accent-soft); }
+.cb-row.cb-drop, .cb-folder-line .pr-btn.cb-drop { background: var(--accent-soft); box-shadow: inset 0 0 0 1px var(--accent); }
+.cb-up-row .cb-open { color: var(--muted, inherit); }
 .cb-icon { display: inline-flex; align-items: center; justify-content: center; font-size: 1.25rem; }
 .cb-from { font-weight: 600; }
 .cb-folder-chip { color: var(--muted); }
@@ -1382,3 +1414,22 @@ label.cb-add-files { display: inline-flex; align-items: center; padding: 0.5rem 
 .sc-page button { position: absolute; top: 0.125rem; width: 1.5rem; height: 1.5rem; padding: 0; border-radius: 50%; font-size: 0.875rem; }
 .sc-page .sc-del { right: 0.125rem; }
 .sc-page .sc-left { left: 0.125rem; }
+
+/* A row's links to its documents and files (they open those, not the row). */
+.meta .row-doc, .meta .row-files { color: inherit; font-size: inherit; padding: 0; }
+.meta .row-doc:hover, .meta .row-files:hover { color: var(--accent); text-decoration: underline; }
+
+/* A document's own window (cabinet.js openDocWindow): only the document shows. */
+html.doc-window body > :not(dialog):not(#toast):not(#ctx) { visibility: hidden; }
+.viewer-bar .viewer-details, .viewer-bar .viewer-native, .viewer-bar .viewer-notes { color: #dbe4ef; }
+/* Copying from the viewer (app.js copyFromViewer). */
+.viewer-quote { position: fixed; z-index: 3; padding: 0.3rem 0.7rem; border-radius: 999px; border: none;
+  background: var(--accent); color: var(--on-accent); box-shadow: 0 2px 8px #0008; font-size: 0.85rem; cursor: pointer; }
+.viewer-menu { position: fixed; z-index: 3; display: flex; flex-direction: column; min-width: 12rem; padding: 0.25rem;
+  background: #2a2d33; border: 1px solid #444; border-radius: 6px; box-shadow: 0 4px 16px #000a; }
+.viewer-menu[hidden], .viewer-quote[hidden] { display: none; }
+.viewer-menu button { text-align: left; padding: 0.45rem 0.75rem; background: none; border: none; color: #eee; border-radius: 4px; cursor: pointer; }
+.viewer-menu button:hover, .viewer-menu button:focus { background: #3b4048; outline: none; }
+.viewer-note { position: fixed; left: 50%; bottom: 1.5rem; transform: translateX(-50%); z-index: 3; padding: 0.5rem 1rem;
+  border-radius: 6px; background: #2a2d33; color: #eee; box-shadow: 0 2px 8px #000a; }
+.viewer-note[hidden] { display: none; }

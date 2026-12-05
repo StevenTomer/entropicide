@@ -159,8 +159,8 @@ def test_a_whole_backup_downloaded_and_restored(app, user_client, tmp_path):
 def test_export_has_documents_and_inventories(app, user_client):
     import json
     client = user_client("ann")
-    drawer = client.post("/api/cabinet/folders", json={"name": "Car"}, headers=H).get_json()["id"]
-    sub = client.post("/api/cabinet/folders", json={"name": "Insurance", "parent_id": drawer}, headers=H).get_json()["id"]
+    top = client.post("/api/cabinet/folders", json={"name": "Car"}, headers=H).get_json()["id"]
+    sub = client.post("/api/cabinet/folders", json={"name": "Insurance", "parent_id": top}, headers=H).get_json()["id"]
     paper = client.post("/api/papers", json={"title": "Policy", "folders": [sub]}, headers=H).get_json()["id"]
     client.post(f"/api/papers/{paper}/attachments", data={"file": (io.BytesIO(b"%PDF policy"), "policy.pdf")},
                 headers=H, content_type="multipart/form-data")
@@ -182,3 +182,11 @@ def test_pdfs_open_with_entropicide(app, user_client):
     m = user_client("ann").get("/manifest.webmanifest").get_json()
     assert m["file_handlers"][0]["accept"] == {"application/pdf": [".pdf"]}
     assert "open=pdf" in m["file_handlers"][0]["action"]
+
+
+def test_only_the_pdf_viewer_may_be_framed(app):
+    client = app.test_client()
+    viewer = client.get("/static/vendor/pdfjs-viewer/web/viewer.html")
+    assert viewer.status_code == 200
+    assert viewer.headers["X-Frame-Options"] == "SAMEORIGIN" and "frame-ancestors 'self'" in viewer.headers["Content-Security-Policy"]
+    assert client.get("/static/app.css").headers["X-Frame-Options"] == "DENY"

@@ -518,7 +518,7 @@ async function trashNote(id) {
 // A note changed offline (app.js's changeOffline): its edit time, and its links as ids.
 function noteChangedOffline(n, changes, stamp) {
   if (Object.keys(changes).some((k) => ["title", "body", "font", "category_id", "area_id", "journal_id", "entry_date",
-    "entry_time", "tags", "related"].includes(k))) n.updated_at = stamp;
+    "entry_time", "tags", "related", "papers"].includes(k))) n.updated_at = stamp;
   if (changes.journal_id && !n.entry_date) { n.entry_date = today(); n.entry_time ??= timeNow(); }
   if ("journal_id" in changes && !changes.journal_id) n.entry_date = n.entry_time = null;
   if ("archived" in changes) n.archived_at = changes.archived ? stamp : null;
@@ -676,6 +676,7 @@ function editorHtml(n) {
       <datalist id="note-tag-list">${S.data.tags.map((t) => `<option value="${h(t.name)}">`).join("")}</datalist>
       <label>Area <select class="ne-area">${options([["", "No area"], ...S.data.areas.map((a) => [a.id, a.name])], n.area_id ?? "")}</select></label>
       <div class="ne-links">${noteLinksField(n)}</div>
+      <div class="ne-docs">${noteDocsField(n)}</div>
     </div>
     <div class="ne-foot">
       <span class="muted small ne-dates"></span>
@@ -690,6 +691,17 @@ function editorHtml(n) {
 }
 
 const noteLinksField = (n) => refsField(n, "linked");
+
+// The documents (from Documents) a note is about: the note's links (app.py relate_note_papers).
+const notePaperIds = (n) => (n.related || []).filter((r) => typeof r === "object" && r.kind === "paper").map((r) => r.id);
+function noteDocsField(n) {
+  const docs = (n.related || []).filter((r) => typeof r === "object" && r.kind === "paper");
+  return `<div class="deps"><span class="ln-label">Documents</span>
+    ${docs.map((r) => `<span class="cb-chip" data-paper="${r.id}">${paperById(r.id)
+      ? `<button type="button" class="link nd-doc-open" title="Open the document">📄 ${h(r.title || "Untitled")}</button>` : `📄 ${h(r.title || "Untitled")}`}
+      <button type="button" class="icon nd-doc-del" aria-label="Not about it">✕</button></span>`).join("")}
+    <button type="button" class="link nd-doc-add">+ A document…</button></div>`;
+}
 
 function renderNoteDates() {
   const n = ned.n, el = $("#note-dialog .ne-dates");
@@ -721,7 +733,8 @@ function noteChanges() {
     if (f === "title") out.title = $(".ne-title", dlg).value;
     else if (f === "body") out.body = editorText(noteHost);
     else if (f === "tags") out.tags = [...new Set($(".ne-tags", dlg).value.split(",").map((t) => t.trim()).filter(Boolean))];
-    else if (f === "related") out.related = n.related.map((r) => r.id ?? r);
+    else if (f === "related") out.related = refs(n, "related");
+    else if (f === "papers") out.papers = notePaperIds(n);
     else out[f] = n[f];
   }
   ned.dirty.clear();
@@ -739,7 +752,7 @@ function saveNote({ force } = {}) {
     if (!n.id) {
       const fresh = { title: n.title, body: n.body, font: n.font, category_id: n.category_id, area_id: n.area_id,
         journal_id: n.journal_id, entry_date: n.entry_date, entry_time: n.entry_time, pinned: n.pinned, tags: n.tags,
-        related: n.related.map((r) => r.id ?? r),
+        related: refs(n, "related"), papers: notePaperIds(n),
         created_at: ned.created, ...changes };
       if (!force && !fresh.title?.trim() && !fresh.body) { ned.dirty = new Set([...ned.dirty, ...Object.keys(changes)]); return; }
       saved = await api("POST", "/notes", fresh);
@@ -919,6 +932,24 @@ function bindNoteDialog(dlg) {
       n.attachments = owner.attachments;
       return renderNoteFiles();
     }
+    if (b.matches(".nd-doc-add, .nd-doc-del")) {
+      let id;
+      if (b.classList.contains("nd-doc-add")) {
+        const have = new Set(notePaperIds(n));
+        id = await pickFrom(`A document “${noteLabel(n) || "this note"}” is about`, "Find a document (policy, manual, letter …)",
+          (S.data.papers || []).filter((p) => !have.has(p.id))
+            .map((p) => ({ id: p.id, title: p.title || "Untitled", sub: [p.from_whom, ...p.folders.map(folderPath)].filter(Boolean).join(" · ") })));
+        if (!id) return;
+        n.related = [...n.related, { id, kind: "paper", title: paperById(id)?.title || "" }];
+      } else {
+        id = Number(b.closest("[data-paper]").dataset.paper);
+        n.related = n.related.filter((r) => (r.id ?? r) !== id);
+      }
+      noteFieldChanged("papers");
+      $(".ne-docs", dlg).innerHTML = noteDocsField(n);
+      return;
+    }
+    if (b.classList.contains("nd-doc-open")) return openDocument(Number(b.closest("[data-paper]").dataset.paper));
     if (b.matches(".ref-add, .ref-del")) {
       const id = Number(b.dataset.ref || b.closest("[data-ref]").dataset.ref);
       if (b.classList.contains("ref-add")) {

@@ -5,6 +5,48 @@ Settings → Troubleshooting.
 
 ## Unreleased
 
+- **Inventory's line of places folds away:** tap 📍 above it; on a phone it starts folded, showing
+  just the place chosen.
+- **Folders of links on the toolbar:** star a folder in Links and it's a menu on the toolbar of
+  the links in it. Folders can have icons too.
+- **A full PDF viewer:** PDFs open in pdf.js's complete viewer (the one Firefox has): page number
+  and count, search, thumbnails and outline, zoom, rotate, print, and proper text selection; Copy
+  as quotation, Notes and quotation links to a page work in it. (Its files are in
+  static/vendor/pdfjs-viewer; the old page-drawing code and static/vendor/pdfjs are gone.)
+- **Notes about documents:** 📝 Notes in the viewer opens a document's note, or starts one (in the
+  main window, beside a document's own window). A document's page lists its notes; a note lists its
+  documents, with + A document….
+- **A document's citation:** how to cite it, on its page (and found by search); Copy as quotation
+  gives it as the source.
+- **Copy as quotation:** text selected in a PDF can be copied with where it's from (the document,
+  file and page, and a link that opens it at that page): ❝ beside the selection, its right-click
+  menu, or Ctrl+Shift+C.
+- **Open in PDF viewer:** ↗ PDF viewer in the file viewer's bar (and in a document's menu, and on a
+  PDF on its page) opens a PDF in the browser's or device's own PDF viewer.
+- **Copy text from PDFs** in the file viewer: their text can be selected now. A file clicked on a
+  document's page opens in the document's own window, at that file.
+- **Documents open in a window of their own** (on a computer): one per document, beside the main
+  window, with ⓘ Details for its page. Settings → Documents (each device) keeps them in the main
+  window instead, as on phones.
+- **Documents on task rows:** a task's (or project's) row shows the documents it's about; clicking one
+  opens the document, not the task (📎 opens the task's files). Ctrl-A picks every document shown.
+- **Several documents at once:** Ctrl-click and Shift-click pick documents (on a phone, Select in a
+  document's menu); their menu makes a task for each, or one task about them all, and stars, moves,
+  files or trashes them together. Dragging one drags them all.
+- **Starred documents:** ☆ on a document stars it, for you alone; ★ Starred lists them.
+- **Documents browse like folders:** a folder (and the top) lists its folders and what's filed right
+  in it, with ↑ Up to go back; filters and search still look deeper. A document's picture opens
+  its file. Drag documents and folders onto folders to move them (Ctrl: file it there too), and
+  drop files from the computer in to make documents.
+- **Tasks about a document:** from a document's page or menu, make a new task about it (quick add
+  works) or link a task or project you have. Tasks and projects list their documents, under
+  Documents in their details, with + A document… to link one from there.
+- **Documents: just folders, no drawers.** Folders hold folders as deep as you like, and the open
+  folder's folders are listed first, to open. Right-click (or press and hold) a folder to open,
+  rename, move, share or delete it, or make a folder inside; any folder can be shared, not only one
+  at the top. A document's menu opens it, views its files, renames it, moves it to another folder,
+  files it in one more, takes it out of the open folder, or moves it to the Trash. ＋ New folder
+  makes one in the open folder.
 - **File cabinet is now Documents,** and what's in it are documents.
 - **PDFs from other apps:** 📄 Capture PDF asks the phone (or computer) for a PDF, so a scanner
   app can hand one straight back; on a computer, a PDF's Open with → Entropicide makes it a

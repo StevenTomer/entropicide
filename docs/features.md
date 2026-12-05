@@ -123,7 +123,7 @@ In brief:
   or drag them together.
 - **Links:** save web pages you often need, in folders (drag to rearrange or move into a
   folder). Star a link to put it in the **toolbar** across the top of every list; give it an SVG
-  icon (✎ → Upload icon / From URL, as for areas) and the toolbar shows just the icon.
+  icon (✎ → Upload icon / From URL, as for areas) and the toolbar shows just the icon. A starred folder is a menu on the toolbar; folders and links can have SVG icons.
 - **Google Calendar** (Settings → Google Calendar): tasks with a due date (or else a start date)
   appear as events on a calendar you choose — a shared one like *Family*, or a new *Entropicide*
   calendar. Sync runs both ways every minute: move or rename a task's event in Google and the

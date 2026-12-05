@@ -23,11 +23,17 @@ const IV = {
   filter: load("inventoryFilter", ""),           // "" all | low | kept | lent
   layout: load("inventoryLayout", "places"),     // places | categories | names
   place: null,                                   // a place to show alone (from a label)
+  placesOpen: load("inventoryPlacesOpen", ""),   // the line of places shown ("1"), folded ("0"), or as the screen suits ("")
   resumed: false,                                // an unfinished wizard reopened (once a load)
   selecting: false,                              // choosing things (press and hold one), to move or delete them
   sel: new Set(),                                // the ids chosen
 };
 const VENDOR_URL = `${BASE}/static/vendor`;
+
+// The line of places above the list (rooms, shelves …) can be folded to one line, the place
+// chosen: on a phone it takes much of the screen, so it starts folded there, open elsewhere.
+// Opening or folding it is remembered on this device.
+const placesShown = () => (IV.placesOpen ? IV.placesOpen === "1" : !isPhoneLayout());
 
 const inventoryById = (id) => (S.data.inventories || []).find((i) => i.id === id);
 const itemById = (id) => (S.data.items || []).find((i) => i.id === id);
@@ -154,8 +160,9 @@ function renderInventory(el) {
       .filter(Boolean).map(([f, label]) => `<button type="button" class="cat-chip${IV.filter === f ? " on" : ""}" data-filter="${f}">${label}</button>`).join("")}
     <select class="iv-layout" aria-label="Order">${options([["places", "By place"], ["categories", "By category"], ["names", "A–Z"]], IV.layout)}</select>
   </div>
-  ${(S.data.locations || []).some((l) => l.inventory_id === inv.id) ? `<div class="iv-place-line" title="Only what's in a place (and what's inside it)">
-    ${placeField(inv, IV.place, 'class="iv-place-value"', { none: true, add: false, remember: false })}</div>` : ""}`;
+  ${(S.data.locations || []).some((l) => l.inventory_id === inv.id) ? `<details class="iv-place-line"${placesShown() ? " open" : ""}>
+    <summary title="Only what's in a place (and what's inside it)">📍 <span class="iv-place-now">${IV.place && locationById(IV.place) ? h(placePath(IV.place)) : "Every place"}</span></summary>
+    ${placeField(inv, IV.place, 'class="iv-place-value"', { none: true, add: false, remember: false })}</details>` : ""}`;
   // Groups (by place, category, or first letter), each with a heading; with many things, a bar
   // of them along the top, to jump to one.
   const groups = new Map();
@@ -358,7 +365,7 @@ function placeLabel(id) {
 const capitalized = (w) => w.charAt(0).toUpperCase() + w.slice(1);
 
 // What the line chooses from: a tree of { id, name, parent_id }. An inventory's places (here),
-// or the file cabinet's drawers and folders (cabinet.js folderSource): what it's called at the
+// or the file cabinet's folders (cabinet.js folderSource): what it's called at the
 // top, how its paths read, how a new one is made, and whether a label can be scanned.
 function placeSource(inv) {
   return {
@@ -383,7 +390,7 @@ function roomText(name) {
   return short && !/^\d+$/.test(short) ? short : name;
 }
 
-// A level's label and buttons ([{id, text}]), from its places (top: the rooms, or drawers).
+// A level's label and buttons ([{id, text}]), from its places (top: the rooms, or folders).
 function placeLevel(places, top, src = null) {
   const sorted = [...places].sort((a, b) => natural(a.name, b.name));
   if (top) return { label: src?.top || "Room", buttons: sorted.map((l) => ({ id: l.id, text: (src?.topText || roomText)(l.name) })) };
@@ -1471,7 +1478,7 @@ async function itemClicked(e) {
   if (!b || !it) return;
   if (b.classList.contains("ii-open-paper")) {
     const p = Number(b.dataset.paper);
-    if (!paperById(p)) return toast("That document is in a drawer you don't see.");
+    if (!paperById(p)) return toast("That document is in a folder you don't see.");
     $("#item-dialog").close();
     return openPaper(p);
   }
@@ -1725,6 +1732,12 @@ function bindInventory() {
       return countIn({ item_id: Number(row.dataset.item) }, b.classList.contains("iv-plus") ? 1 : -1);
     }
   });
+  // ("toggle" doesn't bubble: caught on the way down.)
+  list.addEventListener("toggle", (e) => {
+    if (S.view !== "inventory" || !e.target.matches?.(".iv-place-line")) return;
+    IV.placesOpen = e.target.open ? "1" : "0";
+    save("inventoryPlacesOpen", IV.placesOpen);
+  }, true);
   list.addEventListener("change", async (e) => {
     if (S.view !== "inventory") return;
     const t = e.target, inv = currentInventory();

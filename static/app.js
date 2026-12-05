@@ -1219,8 +1219,8 @@ function taskRow(t, { showState, grouped = false }) {
   if (t.spent) meta.push(`<span title="Time spent (focus timer)">⏱ ${fmtSpent(t.spent)}</span>`);
   if (reminderPending(t)) meta.push(`<span class="remind-at" title="Reminder">⏰ ${fmtRemind(t)}</span>`);
   if (t.waypoint) meta.push('<span class="waypoint" title="A waypoint, on timelines">⚑</span>');
-  if (t.related?.length) meta.push(`<span class="related" title="Related: ${h(t.related.map((r) => r.title).join(", "))}">🔗 ${t.related.length}</span>`);
-  if (t.attachments?.length) meta.push(`<span title="${h(t.attachments.map((f) => f.name).join(", "))}">📎 ${t.attachments.length}</span>`);
+  meta.push(relatedMeta(t));
+  if (t.attachments?.length) meta.push(filesMeta(t));
   if (t.minutes) meta.push(`<span>${t.minutes}m</span>`);
   if (t.energy) meta.push(`<span class="energy-${t.energy}">${t.energy}</span>`);
   for (const tag of t.tags) meta.push(`<span class="tag">${h(tag)}</span>`);
@@ -1320,6 +1320,18 @@ async function setAreaIcon(li, body) {
 // depth: how far down a tree of subprojects it is (Projects page); null: shown on its own, so
 // it says what it's part of.
 // onPage: shown on its parent's page (so it needn't say what it's part of).
+// A row's links: 🔗 and how many tasks and projects (and things) it's related to, and each
+// document it's about, a link straight to the document (not the row). Clicks: bindRowLinks.
+function relatedMeta(x) {
+  const all = (x.related || []).filter((r) => typeof r === "object");
+  const others = all.filter((r) => r.kind !== "paper"), docs = all.filter((r) => r.kind === "paper");
+  return (others.length ? `<span class="related" title="Related: ${h(others.map((r) => r.title).join(", "))}">🔗 ${others.length}</span>` : "") +
+    docs.map((r) => `<button type="button" class="link row-doc" data-paper="${r.id}" title="Open the document">📄 ${h(r.title || "Untitled")}</button>`).join("");
+}
+
+// 📎 and how many files: opens them, in the viewer.
+const filesMeta = (x) => `<button type="button" class="link row-files" data-files="${x.id}" title="${h(x.attachments.map((f) => f.name).join(", "))}">📎 ${x.attachments.length}</button>`;
+
 function projectRow(p, depth = null, { draggable = false, onPage = draggable } = {}) {
   const [inside, subs] = projectInside(p);
   const n = inside.length, folded = foldedProjects.has(p.id), kids = subprojects(p).length;
@@ -1350,8 +1362,8 @@ function projectRow(p, depth = null, { draggable = false, onPage = draggable } =
         ${waits.length ? `<span class="blocked" title="Waiting on: ${h(waits.map((b) => b.title).join(", "))}">🔒 after ${
           h(waits[0].title)}${waits.length > 1 ? ` +${waits.length - 1}` : ""}</span>` : ""}
         ${p.waypoint ? '<span class="waypoint" title="A waypoint, on timelines">⚑</span>' : ""}
-        ${p.related?.length ? `<span class="related" title="Related: ${h(p.related.map((r) => r.title).join(", "))}">🔗 ${p.related.length}</span>` : ""}
-        ${p.attachments?.length ? `<span title="${h(p.attachments.map((f) => f.name).join(", "))}">📎 ${p.attachments.length}</span>` : ""}
+        ${relatedMeta(p)}
+        ${p.attachments?.length ? filesMeta(p) : ""}
         ${(p.tags || []).map((tag) => `<span class="tag">${h(tag)}</span>`).join("")}
       </div>
     </div>
@@ -1717,10 +1729,62 @@ function renderToolbar() {
       title="Calendar: the next two weeks" aria-label="Calendar">${CALENDAR_ICON}</button>` : "") +
     marks.map(([key, t]) => `<button type="button" class="tb-shortcut" data-shortcut="${key}" title="${h(t.name)}" aria-label="${h(t.name)}">
       <span class="tb-emoji">${ownIcon(t.icon, t.path, t.id)}</span><span class="tb-name">${h(t.name)}</span></button>`).join("") +
-    starred.map((l) => l.icon_version
+    starred.map((l) => l.folder
+      ? `<button type="button" class="tb-folder${l.icon_version ? " tb-folder-icon" : ""}" data-folder="${l.id}" aria-haspopup="menu" title="${h(l.name)}"
+          aria-label="${h(l.name)}">${folderIcon(l)}${l.icon_version ? "" : ` ${h(l.name)}`} <span aria-hidden="true">▾</span></button>`
+      : l.icon_version
       ? `<a class="tb-icon" href="${h(l.url)}" target="_blank" rel="noopener noreferrer" title="${h(l.name)}">
           <img src="${linkIconUrl(l)}" alt="${h(l.name)}"></a>`
       : `<a href="${h(l.url)}" target="_blank" rel="noopener noreferrer" title="${h(l.url)}">${h(l.name)}</a>`).join("");
+}
+
+// A folder's icon: its own (an SVG), else 📁.
+const folderIcon = (l) => l.icon_version ? `<img class="link-icon-img folder-icon" src="${linkIconUrl(l)}" alt="">` : "📁";
+
+// A starred folder's menu, under its button on the toolbar: its links, with the folders inside
+// it as headings. (A dialog, shown without being modal, so Back and Escape close it.)
+function openToolbarFolder(button) {
+  const id = Number(button.dataset.folder), was = $(".tb-menu");
+  was?.close();
+  if (was?.dataset.folder === String(id)) return;  // (its button again: just closes it)
+  const folder = linkById(id);
+  if (!folder) return;
+  const depthOf = (l) => { let d = 0; for (let p = linkById(l.parent_id); p && p.id !== id; p = linkById(p.parent_id)) d++; return d; };
+  const items = linkTree(id).map((l) => {
+    const pad = `style="padding-left:${0.75 + depthOf(l) * 0.875}rem"`;
+    return l.folder ? `<div class="tb-menu-head" ${pad}>${folderIcon(l)} ${h(l.name)}</div>`
+      : `<a href="${h(l.url)}" target="_blank" rel="noopener noreferrer" role="menuitem" title="${h(l.url)}" ${pad}>${
+        l.icon_version ? `<img src="${linkIconUrl(l)}" alt="">` : '<span class="tb-menu-dot">🔗</span>'}<span>${h(l.name)}</span></a>`;
+  }).join("");
+  const menu = document.createElement("dialog");
+  menu.className = "tb-menu";
+  menu.dataset.folder = id;
+  menu.setAttribute("role", "menu");
+  menu.innerHTML = items || '<p class="muted small">Nothing in this folder yet: add links to it in Links.</p>';
+  document.body.append(menu);
+  menu.show();
+  // Under its button, kept on the screen.
+  const r = button.getBoundingClientRect();
+  menu.style.top = `${r.bottom + 4}px`;
+  menu.style.left = `${Math.max(8, Math.min(r.left, innerWidth - menu.offsetWidth - 8))}px`;
+  button.setAttribute("aria-expanded", "true");
+  const away = (e) => { if (!menu.contains(e.target) && !button.contains(e.target)) menu.close(); };
+  const key = (e) => { if (e.key === "Escape") { e.preventDefault(); menu.close(); button.focus(); } };
+  const moved = () => menu.close();
+  document.addEventListener("pointerdown", away, true);
+  document.addEventListener("keydown", key, true);
+  addEventListener("resize", moved);
+  $("#toolbar").addEventListener("scroll", moved);
+  menu.addEventListener("click", (e) => { if (e.target.closest("a")) setTimeout(() => menu.close()); });
+  menu.addEventListener("close", () => {
+    document.removeEventListener("pointerdown", away, true);
+    document.removeEventListener("keydown", key, true);
+    removeEventListener("resize", moved);
+    $("#toolbar").removeEventListener("scroll", moved);
+    button.removeAttribute("aria-expanded");
+    menu.remove();
+  });
+  $("a", menu)?.focus({ preventScroll: true });
 }
 
 function linkRow(l, depth, withPath = false) {
@@ -1732,8 +1796,10 @@ function linkRow(l, depth, withPath = false) {
     const open = !closedFolders.has(l.id);
     const n = linkKids(l.id).length;
     return `<div class="row link-row folder" data-link="${l.id}" draggable="true" ${pad}>
+      <button type="button" class="star ${l.starred ? "on" : ""}" title="${l.starred ? "On the toolbar, as a menu of what's in it" : "Add to the toolbar, as a menu of what's in it"}"
+        aria-label="${l.starred ? "Remove from the toolbar" : "Add to the toolbar"}">★</button>
       <button type="button" class="icon fold" aria-expanded="${open}" aria-label="${open ? "Close" : "Open"} folder">${open ? "▾" : "▸"}</button>
-      <span class="link-name">📁 ${h(l.name)}</span>${n ? `<span class="count">${n}</span>` : ""}
+      <span class="link-name">${folderIcon(l)} ${h(l.name)}</span>${n ? `<span class="count">${n}</span>` : ""}
       ${actions('<button type="button" class="icon add-in" title="Add a link in this folder" aria-label="Add a link in this folder">+</button>')}
     </div>`;
   }
@@ -1922,7 +1988,8 @@ function bindLinks() {
     if (!l) return;
     const f = dlg.querySelector("form");
     const changes = { name: f.elements.name.value };
-    if (!l.folder) Object.assign(changes, { url: f.elements.url.value, starred: f.elements.starred.checked });
+    changes.starred = f.elements.starred.checked;
+    if (!l.folder) changes.url = f.elements.url.value;
     const parent = f.elements.parent.value ? Number(f.elements.parent.value) : null;
     if (parent !== l.parent_id) Object.assign(changes, { parent_id: parent, before: null });
     await linkChange("PATCH", `/links/${l.id}`, changes);
@@ -2272,6 +2339,7 @@ function renderDetail() {
       <div class="d-cols"><div class="d-main">
       ${detailText(p, "project")}
       ${attachmentsSection(p, "project")}
+      ${documentsField(p)}
       ${subprojectsField(p)}
       ${linkedNotes(p, "project")}
       </div><div class="d-side">
@@ -2339,6 +2407,7 @@ function renderDetail() {
     ${t.state === "waiting" ? `<label>Waiting for <input data-field="waiting_for" value="${h(t.waiting_for)}" placeholder="Who or what"></label>` : ""}
     ${detailText(t, "task")}
     ${attachmentsSection(t, "task")}
+    ${documentsField(t)}
     ${linkedNotes(t, "task")}
     </div><div class="d-side">
     <section class="d-group" aria-label="Where it belongs">
@@ -2757,6 +2826,20 @@ async function quickAdd(text, { open = false } = {}) {
     task.state = "scheduled";
     task.repeat = "weekly";
   }
+  const created = await addParsedTask(parsed, task);
+  if (parsed.tags.some((tag) => !S.data.tags.some((x) => x.name === tag))) await refresh();
+  else render();
+  // A new scheduled task opens straight away so its start date (or repeat) can be set.
+  if (open || (created.state === "scheduled" && (!parsed.start_date || created.repeat))) {
+    select("task", created.id);
+    if (created.state !== "scheduled") focusNotes();
+    else $(created.repeat ? '#detail select[data-field="repeat"]' : '#detail input[data-field="start_date"]').focus();
+  }
+}
+
+// Makes a task from quick-add text (parsed) on top of task (title, tags, where it goes); it's
+// added to S.data. Resolves to the new task.
+async function addParsedTask(parsed, task) {
   if (parsed.state) task.state = parsed.state;
   if (parsed.focus) task.focus = true;
   if (parsed.priority) task.priority = parsed.priority;
@@ -2768,14 +2851,7 @@ async function quickAdd(text, { open = false } = {}) {
   if (!task.project_id && (parsed.area_id || chosenArea())) task.area_id = parsed.area_id || chosenArea();
   const created = await api("POST", "/tasks", task);
   if (!taskById(created.id)) S.data.tasks.push(created);  // (offline, it's already there)
-  if (parsed.tags.some((tag) => !S.data.tags.some((x) => x.name === tag))) await refresh();
-  else render();
-  // A new scheduled task opens straight away so its start date (or repeat) can be set.
-  if (open || (created.state === "scheduled" && (!parsed.start_date || created.repeat))) {
-    select("task", created.id);
-    if (created.state !== "scheduled") focusNotes();
-    else $(created.repeat ? '#detail select[data-field="repeat"]' : '#detail input[data-field="start_date"]').focus();
-  }
+  return created;
 }
 
 async function newProject(parent = null) {
@@ -3305,7 +3381,10 @@ async function saveStart(t, start) {
 // Blocked by and Related to are lists of tasks and projects, by id (tasks, projects and notes
 // share one set of ids). refs(x, "blocked_by") or refs(x, "related"), for a task, project or note.
 function refs(x, field) {
-  return (x[field] || []).map((r) => (typeof r === "object" ? r.id : r));  // (related: {id, kind, title}; offline: ids)
+  // (related: {id, kind, title}; offline: ids. Its documents and inventory things are there too,
+  // but they're the documents' and things' to change: see documentsField.)
+  return (x[field] || []).filter((r) => typeof r !== "object" || !r.kind || r.kind === "task" || r.kind === "project")
+    .map((r) => (typeof r === "object" ? r.id : r));
 }
 
 // What an id names: {kind, title, open, done}. Only open tasks are loaded, so others are done.
@@ -3406,6 +3485,22 @@ function openRef(id) {
   if (!projectById(id)) return toast("That isn't there any more.");
   setView(`project:${id}`);
   select("project", id);
+}
+
+// ---- documents (from Documents) related to a task or project ----
+// The links are the documents' (cabinet.js setPaperTasks): one a task's someone can see but
+// not open (filed where they don't look) is just its name.
+
+function documentsField(x) {
+  const docs = (x.related || []).filter((r) => typeof r === "object" && r.kind === "paper");
+  if (x.deleted_at && !docs.length) return "";
+  return `<div class="doc-links"><div class="att-head">Documents
+      ${x.deleted_at ? "" : '<button type="button" class="link doc-link" title="Something kept in Documents that this is about">+ A document…</button>'}</div>
+    ${docs.map((r) => `<span class="cb-chip" data-paper="${r.id}">${paperById(r.id)
+      ? `<button type="button" class="link doc-open" title="Open the document">📄 ${h(r.title || "Untitled")}</button>
+        <button type="button" class="icon doc-page" title="Its page: details, folders, tasks" aria-label="Its page">ⓘ</button>` : `📄 ${h(r.title || "Untitled")}`}${
+      x.deleted_at ? "" : `<button type="button" class="icon doc-unlink" aria-label="Not related">✕</button>`}</span>`).join("")
+      || '<p class="muted small hint">None yet: a policy, a manual, a letter it\'s about.</p>'}</div>`;
 }
 
 // ---- people (Google Contacts) ---------------------------------------------------
@@ -3980,21 +4075,15 @@ async function deleteFile(fileId) {
 
 // ---- file viewer ----
 // Images, PDFs and text files open over the task instead of in a new tab (which, in the
-// Android app, leaves the app). PDFs are drawn with pdf.js (static/vendor/pdfjs, 4.10.38),
-// loaded the first time one is opened: Chrome on Android can't show a PDF in a page.
-// ← / → (or a swipe) go between the task's files; Esc or the phone's Back closes.
+// Android app, leaves the app). PDFs open in pdf.js's own viewer (static/vendor/pdfjs-viewer,
+// 4.10.38: the one Firefox has; page numbers, search, thumbnails, outline, zoom, rotate,
+// print), in a frame: Chrome on Android can't show a PDF in a page, and Chrome's viewer would
+// keep the selection (for Copy as quotation) to itself. ← / → (or a swipe) go between the
+// task's files, outside a PDF; Esc or the phone's Back closes.
 
 const viewable = (f) => IMAGE_TYPES.includes(f.mime) || ["application/pdf", "text/plain"].includes(f.mime);
-const viewer = { files: [], at: 0, zoom: 1, pdf: null, run: 0 };
-let pdfjsLoading = null;
-
-function loadPdfjs() {
-  pdfjsLoading ||= import(BASE + "/static/vendor/pdfjs/pdf.min.mjs").then((lib) => {
-    lib.GlobalWorkerOptions.workerSrc = BASE + "/static/vendor/pdfjs/pdf.worker.min.mjs";
-    return lib;
-  }).catch((err) => { pdfjsLoading = null; throw err; });
-  return pdfjsLoading;
-}
+const viewer = { files: [], at: 0, run: 0, goPage: null };
+const PDF_VIEWER = "/static/vendor/pdfjs-viewer/web/viewer.html";
 
 function openViewer(files, fileId) {
   viewer.files = files.filter(viewable);
@@ -4003,6 +4092,143 @@ function openViewer(files, fileId) {
   const dlg = $("#viewer");
   if (!dlg.open) dlg.showModal();  // (Back closes it: see "the Back button")
   showViewerFile();
+}
+
+// ---- copying from the viewer: as a quotation ----
+// Selected text from a PDF, copied with where it came from: the document (or task) and file,
+// the page, and a link back to it there. Plain text for anywhere; a block quote with a linked
+// source for what takes formatted text (notes, documents, email).
+
+// What a file belongs to: {title, url} (a document, or a task or project), or null.
+function fileOwner(f) {
+  const paper = (S.data.papers || []).find((p) => (p.attachments || []).some((a) => a.id === f.id));
+  if (paper) return { paper: paper.id, title: paper.title || "Untitled document", citation: paper.citation || "", url: `${location.origin}${BASE}/?doc=${paper.id}&file=${f.id}` };
+  const task = [...S.data.tasks, ...S.data.projects].find((x) => (x.attachments || []).some((a) => a.id === f.id));
+  if (task) return { title: task.title || task.name, url: `${location.origin}${BASE}/?task=${task.id}` };
+  return null;
+}
+
+// The PDF viewer's frame, once it's loaded (null: not a PDF, or not yet).
+function pdfFrame() {
+  const fr = $("#viewer .pdf-frame");
+  try { return fr?.contentDocument?.querySelector("#viewerContainer") ? fr : null; } catch { return null; }
+}
+
+// The selection in a PDF: {text, pages: [first, last], rect (on this page)}, or null.
+function viewerSelection() {
+  const fr = pdfFrame();
+  if (!fr) return null;
+  const sel = fr.contentWindow.getSelection();
+  const text = sel.toString();
+  if (!text.trim() || !sel.rangeCount) return null;
+  const pageOf = (node) => Number((node?.nodeType === 1 ? node : node?.parentElement)?.closest(".page")?.dataset.pageNumber) || null;
+  const pages = [pageOf(sel.anchorNode), pageOf(sel.focusNode)].filter(Boolean).sort((a, b) => a - b);
+  const r = sel.getRangeAt(0).getBoundingClientRect(), at = fr.getBoundingClientRect();
+  return { text, pages: pages.length ? [pages[0], pages.at(-1)] : [],
+    rect: { left: at.left + r.left, right: at.left + r.right, top: at.top + r.top, bottom: at.top + r.bottom } };
+}
+
+// A PDF's lines as running text: a word broken across lines joined again, lines run together.
+const runningText = (text) => text.replace(/(\w)-\s*\n\s*(?=[a-z])/g, "$1").replace(/\s*\n\s*/g, " ").replace(/[ \t]+/g, " ").trim();
+
+async function copyFromViewer(asQuote) {
+  const got = viewerSelection();
+  hideViewerCopy();
+  if (!got) return;
+  if (!asQuote) {
+    await navigator.clipboard.writeText(got.text).catch(() => pdfFrame()?.contentDocument.execCommand("copy"));
+    return toastInViewer("Copied.");
+  }
+  const f = viewer.files[viewer.at], owner = fileOwner(f);
+  const [a, b] = got.pages;
+  const page = a ? (a === b ? `page ${a}` : `pages ${a}–${b}`) : "";
+  const url = owner ? owner.url + (a && owner.url.includes("?doc=") ? `&page=${a}` : "") : "";
+  // (Its citation, when the document has one; else its title and file.)
+  const where = [owner?.citation || (owner ? `${owner.title} (${f.name})` : f.name), page].filter(Boolean).join(", ");
+  const quote = runningText(got.text);
+  const plain = `“${quote}”\n— ${where}${url ? `\n${url}` : ""}`;
+  const html = `<blockquote>${h(quote)}</blockquote><p>— ${url ? `<a href="${h(url)}">${h(where)}</a>` : h(where)}</p>`;
+  try {
+    await navigator.clipboard.write([new ClipboardItem({
+      "text/plain": new Blob([plain], { type: "text/plain" }), "text/html": new Blob([html], { type: "text/html" }) })]);
+  } catch {
+    try { await navigator.clipboard.writeText(plain); } catch { return toastInViewer("Couldn't reach the clipboard."); }
+  }
+  toastInViewer("Copied as a quotation, with where it's from.");
+}
+
+// (The app's toasts sit under the viewer, which is on top of everything: a note of its own.)
+function toastInViewer(msg) {
+  const dlg = $("#viewer");
+  let note = $(".viewer-note", dlg);
+  if (!note) { note = Object.assign(document.createElement("div"), { className: "viewer-note" }); dlg.append(note); }
+  note.textContent = msg;
+  note.hidden = false;
+  clearTimeout(note.timer);
+  note.timer = setTimeout(() => { note.hidden = true; }, 2500);
+}
+
+function hideViewerCopy() {
+  $("#viewer .viewer-quote").hidden = true;
+  $("#viewer .viewer-menu").hidden = true;
+}
+
+// The ❝ button by the selection's end, while there's one in a PDF.
+function showViewerQuote() {
+  const got = viewerSelection(), btn = $("#viewer .viewer-quote");
+  if (!got) { btn.hidden = true; return; }
+  btn.hidden = false;
+  btn.style.left = `${Math.max(8, Math.min(got.rect.right - btn.offsetWidth, innerWidth - btn.offsetWidth - 8))}px`;
+  btn.style.top = `${Math.min(got.rect.bottom + 6, innerHeight - btn.offsetHeight - 8)}px`;
+}
+
+function showViewerMenu(x, y) {
+  const m = $("#viewer .viewer-menu");
+  $("#viewer .viewer-quote").hidden = true;
+  m.hidden = false;
+  m.style.left = `${Math.min(x, innerWidth - m.offsetWidth - 8)}px`;
+  m.style.top = `${Math.min(y, innerHeight - m.offsetHeight - 8)}px`;
+  m.querySelector("button").focus();
+}
+
+// The PDF viewer's page, once loaded: what it shouldn't offer (opening other files), and the
+// viewer's keys and copying, which it would otherwise keep to itself.
+function bindPdfFrame(fr) {
+  let doc;
+  try { doc = fr.contentDocument; } catch { return; }
+  if (!doc?.querySelector("#viewerContainer")) return;
+  const style = doc.createElement("style");
+  style.textContent = "#openFile, #secondaryOpenFile { display: none !important; }";
+  doc.head.append(style);
+  doc.addEventListener("selectionchange", () => setTimeout(showViewerQuote, 0));
+  doc.querySelector("#viewerContainer").addEventListener("scroll", hideViewerCopy);
+  doc.addEventListener("mousedown", () => { $("#viewer .viewer-menu").hidden = true; });
+  doc.addEventListener("contextmenu", (e) => {
+    if (!viewerSelection()) return;
+    e.preventDefault();
+    const at = fr.getBoundingClientRect();
+    showViewerMenu(at.left + e.clientX, at.top + e.clientY);
+  });
+  doc.addEventListener("keydown", (e) => {
+    if (e.key.toLowerCase() === "c" && (e.ctrlKey || e.metaKey) && e.shiftKey && viewerSelection()) {
+      e.preventDefault();
+      e.stopPropagation();
+      copyFromViewer(true);
+    } else if (e.key === "Escape" && !$("#viewer .viewer-menu").hidden) {
+      hideViewerCopy();
+    } else if (e.key === "Escape") {
+      // (Its own first: the search bar, a menu, a selection. Nothing of its own open: the viewer.)
+      const app = fr.contentWindow.PDFViewerApplication;
+      const busy = app?.findBar?.opened || app?.secondaryToolbar?.isOpen || doc.querySelector("#sidebarContainer:focus-within")
+        || fr.contentWindow.getSelection().toString();
+      if (!busy) { e.preventDefault(); closeViewer(); }
+    }
+  }, true);
+}
+
+// A PDF in the browser's (or, on a phone, the device's) own PDF viewer, in a tab of its own.
+function openInPdfViewer(f) {
+  window.open(fileUrl(f), "_blank", "noopener");
 }
 
 function closeViewer() {
@@ -4018,16 +4244,15 @@ function stepViewer(by) {
 
 function showViewerFile() {
   const f = viewer.files[viewer.at];
-  const run = ++viewer.run;  // a newer file (or zoom) makes an older render stop
-  viewer.pdf?.destroy();
-  viewer.pdf = null;
-  viewer.zoom = 1;
+  const run = ++viewer.run;  // a newer file makes an older load stop
   const n = viewer.files.length;
   const dlg = $("#viewer");
+  hideViewerCopy();
   $(".viewer-name", dlg).textContent = f.name;
   $(".viewer-count", dlg).textContent = n > 1 ? `${viewer.at + 1} of ${n}` : "";
   for (const b of dlg.querySelectorAll(".viewer-step")) b.hidden = n < 2;
-  for (const b of dlg.querySelectorAll(".viewer-zoom")) b.hidden = f.mime !== "application/pdf";
+  $(".viewer-native", dlg).hidden = f.mime !== "application/pdf";
+  $(".viewer-notes", dlg).hidden = !fileOwner(f)?.paper;
   const save = $(".viewer-save", dlg);
   save.href = fileUrl(f);
   save.download = f.name;
@@ -4042,91 +4267,64 @@ function showViewerFile() {
       .then((text) => { if (run === viewer.run) body.innerHTML = `<pre class="viewer-text">${h(text)}</pre>`; })
       .catch(() => { if (run === viewer.run) body.innerHTML = viewerFailed(f); });
   } else {
-    body.innerHTML = `<p class="muted">Loading…</p>`;
-    loadPdfjs()
-      .then((lib) => lib.getDocument({ url: fileUrl(f), isEvalSupported: false }).promise)
-      .then((pdf) => {
-        if (run !== viewer.run) return pdf.destroy();
-        viewer.pdf = pdf;
-        return drawPdf(run);
-      })
-      .catch(() => { if (run === viewer.run) body.innerHTML = viewerFailed(f); });
+    // (#page: a quotation's link, opened at its page.)
+    const page = viewer.goPage ? `#page=${viewer.goPage}` : "";
+    viewer.goPage = null;
+    body.classList.add("pdf");
+    body.innerHTML = `<iframe class="pdf-frame" title="${h(f.name)}" src="${h(`${BASE}${PDF_VIEWER}?file=${encodeURIComponent(fileUrl(f))}${page}`)}"></iframe>`;
+    const fr = $(".pdf-frame", body);
+    fr.addEventListener("load", () => { if (run === viewer.run) bindPdfFrame(fr); });
   }
 }
 
 const viewerFailed = (f) => `<p class="muted">Couldn't show ${h(f.name)} here.
   <a href="${h(fileUrl(f))}" download="${h(f.name)}">Download it</a> instead.</p>`;
 
-// Every page, as wide as the window (times the zoom), drawn sharp for the screen.
-async function drawPdf(run) {
-  const body = $("#viewer .viewer-body");
-  body.classList.add("pdf");
-  body.innerHTML = "";
-  const width = (body.clientWidth - 16) * viewer.zoom;
-  const ratio = window.devicePixelRatio || 1;
-  for (let i = 1; i <= viewer.pdf.numPages; i++) {
-    const page = await viewer.pdf.getPage(i);
-    if (run !== viewer.run) return;
-    const view = page.getViewport({ scale: width / page.getViewport({ scale: 1 }).width });
-    const canvas = document.createElement("canvas");
-    canvas.width = Math.floor(view.width * ratio);
-    canvas.height = Math.floor(view.height * ratio);
-    canvas.style.width = `${Math.floor(view.width)}px`;
-    canvas.setAttribute("aria-label", `Page ${i}`);
-    body.append(canvas);
-    await page.render({ canvasContext: canvas.getContext("2d"), viewport: view,
-      transform: ratio === 1 ? null : [ratio, 0, 0, ratio, 0, 0] }).promise;
-  }
-}
-
-function zoomPdf(by) {
-  if (!viewer.pdf) return;
-  const body = $("#viewer .viewer-body");
-  const where = body.scrollTop / Math.max(1, body.scrollHeight);  // keep the same spot in view
-  viewer.zoom = Math.min(4, Math.max(0.5, viewer.zoom * by));
-  const run = ++viewer.run;
-  drawPdf(run).then(() => { if (run === viewer.run) body.scrollTop = where * body.scrollHeight; });
-}
-
 function bindViewer() {
   const dlg = $("#viewer");
   const body = $(".viewer-body", dlg);
+  // Copying from a PDF: the ❝ button, the right-click menu (the app's sits under the viewer),
+  // Ctrl+Shift+C (bindPdfFrame, in the PDF's frame).
+  // (Pressing the button or the menu mustn't drop the selection they copy.)
+  dlg.addEventListener("mousedown", (e) => { if (e.target.closest(".viewer-quote, .viewer-menu")) e.preventDefault(); });
   dlg.addEventListener("click", (e) => {
     const b = e.target.closest("button");
+    if (b?.classList.contains("viewer-quote")) return copyFromViewer(true);
+    if (b?.dataset.copy) return copyFromViewer(b.dataset.copy === "quote");
+    if (!$(".viewer-menu", dlg).hidden) $(".viewer-menu", dlg).hidden = true;
     if (b?.classList.contains("viewer-close")) closeViewer();
     else if (b?.dataset.step) stepViewer(Number(b.dataset.step));
-    else if (b?.dataset.zoom) zoomPdf(Number(b.dataset.zoom));
+    else if (b?.classList.contains("viewer-native")) openInPdfViewer(viewer.files[viewer.at]);
+    else if (b?.classList.contains("viewer-notes")) notesAbout(fileOwner(viewer.files[viewer.at])?.paper);
     else if (e.target.matches(".viewer-body img")) body.classList.toggle("full");
     else if (e.target === body) closeViewer();  // the dark space around a picture
   });
   // On the whole page, ahead of the app's keys: a button that was focused can be hidden by
-  // the next file (zoom, for a picture), leaving the focus outside the viewer.
+  // the next file (zoom, for a picture), leaving the focus outside the viewer. (In a PDF, the
+  // keys are its viewer's: page up and down, search, zoom.)
   document.addEventListener("keydown", (e) => {
     if (!dlg.open) return;
     e.stopPropagation();
-    if (e.key === "Escape") { e.preventDefault(); closeViewer(); }  // just the viewer, not the task too
+    if (e.key === "Escape" && !$(".viewer-menu", dlg).hidden) { e.preventDefault(); hideViewerCopy(); }
+    else if (e.key === "Escape") { e.preventDefault(); closeViewer(); }  // just the viewer, not the task too
     else if (e.key === "ArrowLeft" || e.key === "ArrowRight") {
       e.preventDefault();
       stepViewer(e.key === "ArrowLeft" ? -1 : 1);
-    } else if ((e.key === "+" || e.key === "=" || e.key === "-") && viewer.pdf) {
-      e.preventDefault();
-      zoomPdf(e.key === "-" ? 1 / 1.25 : 1.25);
     }
   }, true);
   dlg.addEventListener("cancel", (e) => { e.preventDefault(); closeViewer(); });
   dlg.addEventListener("close", () => {
+    hideViewerCopy();
     viewer.run++;
-    viewer.pdf?.destroy();
-    viewer.pdf = null;
     body.innerHTML = "";
   });
-  // Swipe left/right between files (not while a picture is at full size, or a PDF zoomed in).
+  // Swipe left/right between files (not while a picture is at full size; a PDF takes its own).
   let start = null;
   body.addEventListener("touchstart", (e) => {
     start = e.touches.length === 1 ? { x: e.touches[0].clientX, y: e.touches[0].clientY } : null;
   }, { passive: true });
   body.addEventListener("touchend", (e) => {
-    if (!start || body.classList.contains("full") || viewer.zoom > 1) return;
+    if (!start || body.classList.contains("full") || body.classList.contains("pdf")) return;
     const dx = e.changedTouches[0].clientX - start.x, dy = e.changedTouches[0].clientY - start.y;
     if (Math.abs(dx) > 60 && Math.abs(dx) > 2 * Math.abs(dy)) stepViewer(dx < 0 ? 1 : -1);
   });
@@ -4295,6 +4493,13 @@ function bindDetail() {
       setRefs(field, b.classList.contains("ref-add") ? [...now, id] : now.filter((r) => r !== id));
     }
     else if (b.classList.contains("ref-open")) openRef(b.closest("[data-ref]").dataset.ref);
+    else if (b.classList.contains("doc-open")) openDocument(Number(b.closest("[data-paper]").dataset.paper));
+    else if (b.classList.contains("doc-page")) openPaper(Number(b.closest("[data-paper]").dataset.paper));
+    else if (b.matches(".doc-link, .doc-unlink")) {
+      $("#detail").dataset.key = "";
+      if (b.classList.contains("doc-link")) await linkTaskToPaper(selItem());
+      else await unlinkTaskFromPaper(selItem(), Number(b.closest("[data-paper]").dataset.paper));
+    }
     else if (b.classList.contains("add-person")) setPeople(sel.id, [...(taskById(sel.id).people || []), b.dataset.person]);
     else if (b.classList.contains("del-person")) {
       const gone = b.closest("[data-person]").dataset.person;
@@ -4426,6 +4631,12 @@ async function openSettings() {
           uses one search, and testing uses one; the free searches cover a few thousand products. Without a key, Add a product has
           a <em>Find it on Walmart</em> link: it searches Walmart's pages for the barcode; open the product, copy its link, and paste it back.</p>
       </details>
+    </section>
+
+    <section>
+      <h3>Documents</h3>
+      <label class="check"><input type="checkbox" class="doc-windows" ${docWindows() ? "checked" : ""}>
+        Open documents in a window of their own (for this device only; off: in this window)</label>
     </section>
 
     <section>
@@ -4791,6 +5002,11 @@ function bindSettings() {
       toast("Saved. Press Test the key to check it.");
       return;
     }
+    if (t.classList.contains("doc-windows")) {
+      save("docWindow", t.checked ? "1" : "0");
+      toast(t.checked ? "Documents open in a window of their own on this device." : "Documents open in this window on this device.");
+      return;
+    }
     if (t.classList.contains("projects-in-lists")) {
       save("projectsInLists", t.checked ? "1" : "0");
       renderList();
@@ -5034,7 +5250,8 @@ function bindSuggest() {
 
 const DEFER_UNITS = { m: ["minute", 60e3], h: ["hour", 3600e3], d: ["day"], w: ["week"], mo: ["month"] };
 // ids: the tasks the menu acts on; project: or the project's id, for a project's menu.
-const menu = { ids: [], project: null, note: null, items: [], x: 0, y: 0, openedAt: 0 };
+// (other: a menu of something else, e.g. the file cabinet's: the selector of its row, to mark it.)
+const menu = { ids: [], project: null, note: null, other: null, items: [], x: 0, y: 0, openedAt: 0 };
 
 function parseDefer(opt) {
   const m = /^(\d+)(mo|m|h|d|w)$/.exec(opt);
@@ -5321,6 +5538,7 @@ function markMenuTarget() {
   for (const id of menu.ids) document.querySelector(`.row.task[data-task="${id}"]`)?.classList.add("menu-target");
   if (menu.project) document.querySelector(`.row.project[data-project="${menu.project}"]`)?.classList.add("menu-target");
   if (menu.note) document.querySelector(`[data-note="${menu.note}"]:is(.note-card, .note-row, .journal-entry)`)?.classList.add("menu-target");
+  if (menu.other) document.querySelector(menu.other)?.classList.add("menu-target");
 }
 
 // ---- a project's menu (right-click, or press and hold, a project's row) ----
@@ -5424,10 +5642,10 @@ function showItems(items, focusAt) {
 }
 
 function closeMenu() {
-  if (!menu.ids.length && !menu.project && !menu.note) return;
+  if (!menu.ids.length && !menu.project && !menu.note && !menu.other) return;
   $("#ctx").hidden = true;
   menu.ids = [];
-  menu.project = menu.note = null;
+  menu.project = menu.note = menu.other = null;
   markMenuTarget();
 }
 
@@ -5884,6 +6102,8 @@ function bind() {
     if (e.target.closest(".tb-calendar")) setView(S.view === "calendar" ? "focus" : "calendar");
     const mark = e.target.closest(".tb-shortcut");
     if (mark) shortcutTarget(mark.dataset.shortcut)?.go();
+    const folder = e.target.closest(".tb-folder");
+    if (folder) openToolbarFolder(folder);
   });
   // ☆ Add to the toolbar (on a project's page, a journal's, an inventory's).
   document.addEventListener("click", (e) => {
@@ -6193,6 +6413,7 @@ async function afterLoad() {
     productFromLink(params.get("product_link"));
   }
   openLaunchedFiles();
+  if (params.get("doc")) openDocWindow(Number(params.get("doc")));  // (a document's own window: cabinet.js)
   if (params.get("open") === "pdf") history.replaceState(history.state, "", location.pathname);
   // Shared to Documents: the new document, to file.
   if (params.get("shared_paper")) {

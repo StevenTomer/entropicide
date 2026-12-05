@@ -26,7 +26,7 @@ from flask import (Flask, Response, abort, g, jsonify, redirect, render_template
                    has_request_context, request, send_file, send_from_directory, session, url_for)
 from flask.sessions import SecureCookieSessionInterface
 from itsdangerous import BadSignature
-from werkzeug.exceptions import RequestEntityTooLarge
+from werkzeug.exceptions import NotFound, RequestEntityTooLarge
 from werkzeug.middleware.proxy_fix import ProxyFix
 from werkzeug.security import check_password_hash, generate_password_hash
 
@@ -541,7 +541,7 @@ MINE = "(user_id = ? OR group_id IN (SELECT group_id FROM group_members WHERE us
 
 
 def owned(table, row_id):
-    if table == "papers":  # (seen and changed by where it's filed: the file cabinet's drawers)
+    if table == "papers":  # (seen and changed by where it's filed: the file cabinet's folders)
         return paper_row(row_id, change=request.method != "GET")
     if table in SHARED_VIEWS:
         row = can_see(table, row_id)
@@ -854,12 +854,21 @@ def links_for(ids):
             f"(SELECT a AS mine, b AS other FROM document_links WHERE a IN ({marks}) "
             f"UNION ALL SELECT b, a FROM document_links WHERE b IN ({marks})) l "
             "JOIN documents d ON d.id = l.other LEFT JOIN task_data t ON t.id = d.id "
-            f"LEFT JOIN project_data p ON p.id = d.id WHERE d.kind != 'note' AND {seen_by_me('d')[0]} "
-            "ORDER BY d.title COLLATE NOCASE", [*ids, *ids, *seen_by_me("d")[1]]):
+            f"LEFT JOIN project_data p ON p.id = d.id WHERE d.kind != 'note' AND ({seen_by_me('d')[0]} OR {papers_in_shared_folders('d')[0]}) "
+            "ORDER BY d.title COLLATE NOCASE", [*ids, *ids, *seen_by_me("d")[1], *papers_in_shared_folders("d")[1]]):
         out.setdefault(r["mine"], []).append({
             "id": r["id"], "kind": r["kind"], "title": r["title"], "trashed": bool(r["deleted_at"]),
             "done": r["state"] == "done" if r["kind"] == "project" else bool(r["completed_at"])})
     return out
+
+
+def papers_in_shared_folders(alias):
+    """SQL (and parameters) for papers g.user sees through folders shared with their groups
+    (visible() doesn't cover them: a paper is shared by where it's filed)."""
+    if not (has_request_context() and g.get("user")):
+        return "0", ()
+    return (f"({alias}.kind = 'paper' AND {alias}.id IN (SELECT l.document_id FROM folder_links l JOIN cabinet_folders f "
+            f"ON f.id = l.folder_id WHERE f.group_id IN (SELECT group_id FROM group_members WHERE user_id = ?)))", (g.user["id"],))
 
 
 def set_related(kind, item_id, ids):
@@ -4253,11 +4262,11 @@ def trash():
 
 
 # --- the file cabinet -------------------------------------------------------------
-# Drawers and folders (cabinet_folders, nested; a drawer is one with no parent) hold papers
-# (documents of kind "paper": a policy, a tax return, a manual, with their files), and notes
-# and journal entries too, as links (folder_links): one document can be filed in several
-# folders, as a file can have several hard links. Sharing is by drawer: its group_id, the same
-# on every folder in it. Someone sees a paper if it's theirs, or it's filed in a folder shared
+# Folders (cabinet_folders, nested to any depth) hold papers (documents of kind "paper": a
+# policy, a tax return, a manual, with their files), and notes and journal entries too, as
+# links (folder_links): one document can be filed in several folders, as a file can have
+# several hard links. Any folder can be shared with a group, by whoever made it: its group_id,
+# given to every folder in it too (and to folders made in it, or moved into it, later). Someone sees a paper if it's theirs, or it's filed in a folder shared
 # with them; filing a note never shares it (they see it there only if they could anyway).
 
 # What can be filed: papers, and notes (journal entries are notes too).
@@ -4266,15 +4275,15 @@ IN_MY_GROUPS = "(SELECT group_id FROM group_members WHERE user_id = ?)"
 
 
 def folders_i_see():
-    """Folders g.user sees: theirs, and those in drawers shared with their groups."""
+    """Folders g.user sees: theirs, and those shared with their groups."""
     return db.get_db().execute(
         f"SELECT * FROM cabinet_folders WHERE user_id = ? OR group_id IN {IN_MY_GROUPS} ORDER BY position, id",
         (g.user["id"], g.user["id"])).fetchall()
 
 
 def folder_row(folder_id, change=False):
-    """A folder g.user sees (and, change, may change: theirs, or an owner's or editor's of its
-    drawer's group), else 404 / 403."""
+    """A folder g.user sees (and, change, may change: theirs, or an owner's or editor's of the
+    group it's shared with), else 404 / 403."""
     row = db.get_db().execute("SELECT * FROM cabinet_folders WHERE id = ?", (folder_id,)).fetchone()
     if row is None:
         abort(404)
@@ -4330,7 +4339,22 @@ def folders_of(doc_ids):
 
 def papers_json(rows):
     filed = folders_of([r["id"] for r in rows])
-    return with_shared(rows, "paper", lambda r: dict(r) | {"folders": filed.get(r["id"], [])})
+    starred = {r[0] for r in db.get_db().execute("SELECT document_id FROM paper_stars WHERE user_id = ?", (g.user["id"],))}
+    return with_shared(rows, "paper", lambda r: dict(r) | {"folders": filed.get(r["id"], []), "starred": r["id"] in starred})
+
+
+@app.put("/api/papers/<int:paper_id>/star")
+@login_required
+def star_paper(paper_id):
+    """Star a paper ({"starred": true}) or not, for g.user alone: anyone who sees it may."""
+    paper_row(paper_id)
+    conn = db.get_db()
+    if body().get("starred"):
+        conn.execute("INSERT OR IGNORE INTO paper_stars (user_id, document_id) VALUES (?, ?)", (g.user["id"], paper_id))
+    else:
+        conn.execute("DELETE FROM paper_stars WHERE user_id = ? AND document_id = ?", (g.user["id"], paper_id))
+    conn.commit()
+    return jsonify(papers_json([paper_row(paper_id)])[0])
 
 
 def file_document(doc_id, folder_ids):
@@ -4362,7 +4386,7 @@ def cabinet_data():
 @app.post("/api/cabinet/folders")
 @login_required
 def add_folder():
-    """A drawer (no parent_id) or a folder in one: {name, parent_id?}. It's shared as its drawer is."""
+    """A folder: {name, parent_id?} (none: at the top). It's shared as the folder it's in is."""
     data, conn = body(), db.get_db()
     name = str(data.get("name") or "").strip()[:200]
     if not name:
@@ -4379,8 +4403,9 @@ def add_folder():
 @app.patch("/api/cabinet/folders/<int:folder_id>")
 @login_required
 def change_folder(folder_id):
-    """Rename ({name}), give an icon ({icon}), move ({parent_id}; null: a drawer of its own), or
-    (a drawer, by whoever made it) share it with a group ({group_id}; null: stop)."""
+    """Rename ({name}), give an icon ({icon}), move ({parent_id}; null: to the top), or (by
+    whoever made it) share it, and the folders in it, with a group ({group_id}; null: stop).
+    Moved into a shared folder, it's shared as that one is; moved elsewhere, it keeps its own."""
     row, data, conn = folder_row(folder_id, change=True), body(), db.get_db()
     try:
         if "name" in data:
@@ -4396,10 +4421,10 @@ def change_folder(folder_id):
             if parent and parent["id"] in folder_subtree(folder_id):
                 raise ValueError("A folder can't go inside itself.")
             conn.execute("UPDATE cabinet_folders SET parent_id = ? WHERE id = ?", (parent and parent["id"], folder_id))
-            group = parent["group_id"] if parent else row["group_id"]
+            group = parent["group_id"] if parent and parent["group_id"] else row["group_id"]
         if "group_id" in data:
-            if row["parent_id"] or row["user_id"] != g.user["id"]:
-                raise ValueError("A drawer is shared (or not) as a whole, by whoever made it.")
+            if row["user_id"] != g.user["id"]:
+                raise ValueError("Only whoever made a folder can share it.")
             group = int(data["group_id"]) if data["group_id"] else None
             if group and my_role(group) not in ("owner", "editor"):
                 raise ValueError("You can only share with a group you can change things in.")
@@ -4436,6 +4461,8 @@ def paper_fields(data):
                 raise ValueError("A date is YYYY-MM-DD.")
         elif key == "from_whom":
             out[key] = str(value or "").strip()[:200]
+        elif key == "citation":
+            out[key] = str(value or "").strip()[:2000]
         elif key == "remind_days":
             value = int(value or 0)
             if not 0 <= value <= 365:
@@ -4498,6 +4525,8 @@ def write_paper(data, row=None):
         set_tags(paper_id, data["tags"])
     if "items" in data:
         relate_items(paper_id, data["items"])
+    if "tasks" in data:
+        relate_tasks(paper_id, data["tasks"])
     renew_check(paper_id)
     return paper_id
 
@@ -4518,6 +4547,25 @@ def relate_items(paper_id, item_ids):
                  "OR (b = ? AND a IN (SELECT id FROM documents WHERE kind = 'item'))", (paper_id, paper_id))
     for i in keep:
         link(paper_id, i)
+
+
+def relate_tasks(paper_id, ids):
+    """The tasks and projects a paper is related to ({"tasks": [ids]}: what to do about it), of
+    those g.user sees: links with tasks they don't see (someone else's, through a shared folder)
+    are kept as they are. Links go both ways; a paper's links with tasks are the paper's. Not
+    committed."""
+    conn = db.get_db()
+    keep = checked_ids(ids, ("task", "project"), "tasks", limit=200)
+    where, params = visible("d")
+    mine = [r[0] for r in conn.execute(
+        f"SELECT d.id FROM documents d JOIN (SELECT b AS other FROM document_links WHERE a = ? "
+        f"UNION SELECT a FROM document_links WHERE b = ?) l ON l.other = d.id "
+        f"WHERE d.kind IN ('task', 'project') AND {where}", (paper_id, paper_id, *params))]
+    for other in mine:
+        if other not in keep:
+            conn.execute("DELETE FROM document_links WHERE a = ? AND b = ?", (min(paper_id, other), max(paper_id, other)))
+    for other in keep:
+        link(paper_id, other)
 
 
 @app.post("/api/papers")
@@ -4727,7 +4775,40 @@ def write_note(data, note=None, today=None):
     if isinstance(data.get("tags"), list):
         set_tags(note_id, data["tags"])
     set_related("note", note_id, given_ids(data, "related"))
+    if "papers" in data:
+        relate_note_papers(note_id, data["papers"])
     return note_id
+
+
+def relate_note_papers(note_id, paper_ids):
+    """The documents (papers) a note is about ({"papers": [ids]}: notes taken reading one), of
+    those g.user sees; links with documents they don't see are kept. A note's links with papers
+    are the note's (it isn't shared by them, nor they by it). Not committed."""
+    if not isinstance(paper_ids, list) or len(paper_ids) > 200:
+        raise ValueError("papers is a list of document ids.")
+    conn, keep = db.get_db(), []
+    for pid in dict.fromkeys(int(x) for x in paper_ids):
+        if kind_of(pid) != "paper":
+            raise ValueError("No such document.")
+        paper_row(pid)
+        keep.append(pid)
+    linked = [r[0] for r in conn.execute(
+        "SELECT d.id FROM documents d JOIN (SELECT b AS other FROM document_links WHERE a = ? "
+        "UNION SELECT a FROM document_links WHERE b = ?) l ON l.other = d.id WHERE d.kind = 'paper'", (note_id, note_id))]
+    for pid in linked:
+        if pid not in keep and paper_seen(pid):
+            conn.execute("DELETE FROM document_links WHERE a = ? AND b = ?", (min(note_id, pid), max(note_id, pid)))
+    for pid in keep:
+        link(note_id, pid)
+
+
+def paper_seen(paper_id):
+    """Whether g.user sees the paper (paper_row, without the 404)."""
+    try:
+        paper_row(paper_id)
+        return True
+    except NotFound:
+        return False
 
 
 @app.post("/api/notes")
@@ -4997,7 +5078,7 @@ def create_link():
     conn = db.get_db()
     cur = conn.execute("INSERT INTO links (user_id, parent_id, name, url, starred) "
                        "VALUES (?, ?, ?, ?, ?)",
-                       (g.user["id"], parent, name, url, 1 if data.get("starred") and url else 0))
+                       (g.user["id"], parent, name, url, 1 if data.get("starred") else 0))
     place_link(cur.lastrowid, parent, data.get("before"))
     conn.commit()
     return jsonify(link_dict(owned("links", cur.lastrowid))), 201
@@ -5017,7 +5098,7 @@ def update_link(link_id):
                 raise ValueError("A name is needed.")
         if "url" in data and link["url"] is not None:
             fields["url"] = clean_url(data["url"])
-        if "starred" in data and link["url"] is not None:
+        if "starred" in data:  # (a starred folder is a menu on the toolbar of what's in it)
             fields["starred"] = 1 if data["starred"] else 0
         if "parent_id" in data:
             fields["parent_id"] = link_parent(data["parent_id"], moving_id=link_id)
@@ -6169,7 +6250,11 @@ def start_sync_thread():
 @app.after_request
 def security_headers(response):
     # No framing (clickjacking), no guessing content types, no full URLs sent to other sites.
-    # (Attachments and area icons set stricter policies of their own.)
+    # (Attachments and area icons set stricter policies of their own.) The PDF viewer
+    # (static/vendor/pdfjs-viewer) is shown in a frame of the app's own: only there.
+    if request.path.startswith("/static/vendor/pdfjs-viewer/"):
+        response.headers["X-Frame-Options"] = "SAMEORIGIN"
+        response.headers.setdefault("Content-Security-Policy", "frame-ancestors 'self'")
     response.headers.setdefault("X-Frame-Options", "DENY")
     response.headers.setdefault("X-Content-Type-Options", "nosniff")
     response.headers.setdefault("Referrer-Policy", "same-origin")

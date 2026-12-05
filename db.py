@@ -182,6 +182,9 @@ KINDS = {
             ("renew_task_id", "INTEGER REFERENCES task_data(id) ON DELETE SET NULL"),
             # after this it can be shredded
             ("keep_until", "TEXT"),
+            # how to cite it (a book's or article's reference, a statute, a case): used as the
+            # source of what's copied from it as a quotation
+            ("citation", "TEXT NOT NULL DEFAULT ''"),
         ],
     },
 }
@@ -388,8 +391,8 @@ CREATE TABLE IF NOT EXISTS shopping_entries (
     created_at   TEXT NOT NULL DEFAULT (datetime('now'))
 );
 
--- The file cabinet's drawers (folders with no parent) and the folders in them, nested. A
--- drawer's group_id shares it, and every folder in it has the same group_id (kept so by app.py).
+-- The file cabinet's folders, nested. A folder's group_id shares it; sharing a folder gives
+-- every folder in it the same group_id (kept so by app.py).
 CREATE TABLE IF NOT EXISTS cabinet_folders (
     id         INTEGER PRIMARY KEY,
     user_id    INTEGER NOT NULL REFERENCES users(id) ON DELETE CASCADE,
@@ -399,6 +402,14 @@ CREATE TABLE IF NOT EXISTS cabinet_folders (
     icon       TEXT NOT NULL DEFAULT '',
     position   REAL NOT NULL DEFAULT 0,
     created_at TEXT NOT NULL DEFAULT (datetime('now'))
+);
+
+-- The papers someone has starred (each person their own: starring one in a shared folder
+-- doesn't star it for the others).
+CREATE TABLE IF NOT EXISTS paper_stars (
+    user_id     INTEGER NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+    document_id INTEGER NOT NULL REFERENCES documents(id) ON DELETE CASCADE,
+    PRIMARY KEY (user_id, document_id)
 );
 
 -- What's filed in a folder, as links (a paper, note or journal entry can be in several, as a
@@ -895,6 +906,9 @@ def migrate(conn):
             conn.execute(f"ALTER TABLE item_data ADD COLUMN {col} {ddl}")
     if not legacy and "assigned_to" not in {r["name"] for r in conn.execute("PRAGMA table_info(task_data)")}:
         conn.execute("ALTER TABLE task_data ADD COLUMN assigned_to INTEGER REFERENCES users(id) ON DELETE SET NULL")
+    paper_cols = {r["name"] for r in conn.execute("PRAGMA table_info(paper_data)")}
+    if paper_cols and "citation" not in paper_cols:
+        conn.execute("ALTER TABLE paper_data ADD COLUMN citation TEXT NOT NULL DEFAULT ''")
     project_cols = {r["name"] for r in conn.execute("PRAGMA table_info(project_data)")}
     if "start_date" not in project_cols:
         conn.execute("ALTER TABLE project_data ADD COLUMN start_date TEXT")

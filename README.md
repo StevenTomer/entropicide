@@ -167,4 +167,4 @@ network, you must offer them its source code.
 
 The name **Entropicide**, its logo and the compass symbol are trademarks and are not covered
 by the license: see [TRADEMARKS.md](TRADEMARKS.md). Bundled libraries keep their own licenses:
-pdf.js (Apache-2.0, `static/vendor/pdfjs`) and CodeMirror (MIT, `static/vendor/codemirror`).
+pdf.js and its viewer (Apache-2.0, `static/vendor/pdfjs-viewer`, from the 4.10.38 release; see its README) and CodeMirror (MIT, `static/vendor/codemirror`).

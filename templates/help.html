@@ -304,7 +304,10 @@
       pages or text go to your Inbox as a new task, files attached. See <a href="#install-app">Phone app</a>.</p>
     <p>Pictures show as thumbnails. Click a picture, PDF or text file to view it full screen without leaving Entropicide:
       <kbd>←</kbd>/<kbd>→</kbd> (or a swipe on a phone) go to the task's other files, click a picture for its full size,
-      <strong>−</strong>/<strong>+</strong> zoom a PDF, ⤓ downloads, and <kbd>Esc</kbd> (or the phone's Back) closes it.
+      ⤓ downloads, and <kbd>Esc</kbd> (or the phone's Back) closes it. A PDF opens in a full PDF viewer (the one Firefox has):
+      its page number and count, search (🔍, or <kbd>Ctrl</kbd>+<kbd>F</kbd>), a sidebar of page thumbnails and its outline,
+      zoom, rotate, print, and highlighting or writing on it (download it to keep those); in a PDF, <kbd>←</kbd>/<kbd>→</kbd>
+      turn its pages, and the ‹ › buttons go between files.
       <kbd>Ctrl</kbd>-click opens a file in a new tab instead; other kinds of file download.
       ✕ deletes one. The task's row shows 📎 and how many files it has. Up to 25 MB per file and 1 GB in all
       (<strong>Settings → Attachments</strong> shows how much you've used, and your largest files);
@@ -546,7 +549,8 @@
         goes back up. Numbered places show just their numbers (“Shelving unit 3” is Unit 3), and a room drops the word “room”.
         <em>+</em> adds a place inside the chosen one (offering the next number, “Shelf 5”), 📷 scans a label instead, and ✕ is no place. On the Inventory page, the same line of places under the
         filters shows only what's in the place chosen (and what's inside it); 📷 there does it from a place's label, and ✕ shows
-        every place again.</li>
+        every place again. Tap <em>📍 (the place chosen)</em> above it to fold the line away, or open it again; on a phone it
+        starts folded, and either way it's remembered on that device.</li>
       <li><strong>Choosing several:</strong> press and hold a thing (or right-click it, or <em>Select</em>), then tap others to
         tick them, or <em>All</em>. <em>Move…</em> puts them all in one place; <em>Delete…</em> asks first, then puts them in the
         Trash (with Undo).</li>
@@ -590,11 +594,40 @@
   <section id="cabinet">
     <h2>Documents</h2>
     <p><strong>Documents</strong> is a file cabinet for papers worth keeping: tax returns, insurance policies, warranties, manuals,
-      medical records, the house deed. Each document has its files (PDFs, photos, scans), the date on it, who it's from, tags and notes.</p>
+      medical records, the house deed. Each document has its files (PDFs, photos, scans), the date on it, who it's from, a citation
+      (how to cite it: a book, an article, a statute), tags and notes.</p>
     <ul>
-      <li><strong>Drawers and folders:</strong> the line at the top, <em>Drawer [Taxes|House|Car] Folder [2024|2025]</em>, shows
-        what's filed in a drawer or folder (and in the folders inside it); <em>+</em> makes a drawer, or a folder in the chosen one.
-        <em>Folders…</em> renames them, deletes them (what's filed there stays), and shares a drawer.</li>
+      <li><strong>Folders</strong> hold documents and other folders, as deep as you like. The line at the top,
+        <em>Folder [Taxes|House|Car] In [2024|2025]</em>, opens a folder: its folders, then what's filed right in it (<em>↑ Up</em>
+        goes back). At the top there are only the folders and what isn't filed in any. The filters (<em>Renewing soon</em>,
+        <em>Can be shredded</em>, <em>Unfiled</em>) and search look through the open folder's folders too (at the top, everywhere).
+        A document's picture opens its file; its name opens its page.</li>
+      <li><strong>A window of its own:</strong> on a computer, opening a document (its picture, <em>View its file</em>, or a link to it
+        on a task) shows it in a window of its own, one per document, beside the main one; <em>ⓘ Details</em> there opens its page,
+        and a task clicked there opens in the main window. Clicking a file on a document's page opens it there too, at that file. Closing it closes the window.
+        <em>↗ PDF viewer</em> in the viewer's bar (also in a document's menu, and ↗ on a PDF on its page) opens the PDF in the browser's
+        own PDF viewer, in a tab of its own (on a phone, whatever opens PDFs there), to search, print or fill it in.
+        In a PDF, select text with the mouse (or press and hold) to copy it. <em>❝ Copy as quotation</em> (beside the selection, in
+        its right-click menu, or Ctrl+Shift+C) copies it in quotation marks with where it's from: the document's citation (or its title and file), the page,
+        and a link that opens it there, at that page (pasted into a note, it's a block quote with the link); a scan has text to select only if it was OCR'd
+        (pdfscanner's <em>Recognize text</em>, for one). <em>Settings → Documents</em> (for each
+        device) opens them in the main window instead; on phones that's how it starts. If the browser blocks the new window,
+        it opens in the main one. <em>＋ New folder</em> makes one in the open folder (<em>+</em> on the line too).
+        Right-click a folder (or press and hold it) to open, rename, move or delete it, make a folder inside it, or share it.
+        <em>Folders…</em> lists them all. Deleting a folder doesn't delete what's filed there.</li>
+      <li><strong>Several at once:</strong> Ctrl-click (⌘ on a Mac) picks documents, Shift-click picks a range, Ctrl-A picks them all (on a phone:
+        a document's menu → <em>Select</em>, then tap). Right-click one of them, or <em>Actions…</em>, for what to do with them all:
+        <em>Make a task for each file…</em> (what's to be done, before each one's name: <em>Shred</em> makes
+        “Shred: Old receipt”), <em>Make a single task that includes all selected files…</em>, star them, move or file them, or move
+        them to the Trash. Dragging one of them drags them all. Esc or <em>Clear</em> lets go.</li>
+      <li><strong>Stars:</strong> ☆ on a document (or on its page, or in its menu) stars it; <em>★ Starred</em> lists them all.
+        Stars are each person's own, so starring a shared document doesn't star it for anyone else.</li>
+      <li><strong>Drag and drop:</strong> drag a document or folder onto a folder (its row, a button on the folder line, or
+        <em>↑ Up</em>) to move it there; hold <em>Ctrl</em> as you drop a document to file it there too, keeping it where it is.
+        Files dragged in from the computer are new documents, each its own, in the folder they're dropped on (or the open one).</li>
+      <li><strong>A document's menu</strong> (right-click, or press and hold): open it, view its files, rename it, move it to
+        another folder (out of the one that's open), file it in one more, take it out of the open folder, make a task about it or
+        link one, or move it to the Trash.</li>
       <li><strong>Adding a document:</strong> <em>＋ Add a document</em> takes its files; <em>📷 Scan</em> photographs page after page, saved
         as one PDF (tap <em>‹</em> on a page to move it earlier, ✕ to drop it); <em>📄 Capture PDF</em> takes a PDF from another app
         (see <a href="#pdfs">below</a>), each PDF a document. It's filed in the folder you're in. From the phone,
@@ -602,6 +635,16 @@
       <li><strong>In more than one folder:</strong> a document can be filed in several folders at once, as one document (one copy of its
         files): <em>+ File in…</em> on its page. ✕ on a folder takes it out of that one only; filed nowhere, it's <em>Unfiled</em>.
         Moving it to the Trash takes it out of them all.</li>
+      <li><strong>Notes about a document:</strong> reading one, <em>📝 Notes</em> in the viewer's bar opens its note (or starts
+        “Notes on …”; with several, a choice). In a document's own window, the note opens in the main window, so you can read in one
+        and write in the other (<em>Copy as quotation</em> pastes into it with the page and a link back). Its page lists its notes,
+        with <em>+ New note about it</em> and <em>+ Link a note…</em>; a note lists its documents (<em>+ A document…</em>). A note
+        about a shared document stays yours: linking doesn't share either one.</li>
+      <li><strong>Tasks about a document:</strong> on its page (or in its menu), <em>+ New task about it…</em> makes one (quick add
+        works: <em>Call State Farm tomorrow #phone</em>), and <em>+ Link a task or project…</em> ties one you have. The task's details then
+        list it under <em>Documents</em> (its name opens the document's file, ⓘ its page), and <em>+ A document…</em> there does the
+        same from the task's side. In the lists, a task's row shows its documents (📄); clicking one opens the document, not the task,
+        and 📎 opens the task's own files.</li>
       <li><strong>Related to things in an inventory:</strong> on a document's page, <em>+ A thing in an inventory…</em> ties it to
         what it's about (the dishwasher's manual, the TV's warranty, the ladder's receipt). The thing's details then list its
         <em>Documents</em>, to open (and <em>+ A document about it…</em> there does the same from that side).</li>
@@ -610,8 +653,9 @@
       <li><strong>Dates:</strong> <em>Renews / expires on</em> puts “Renew: …” in your tasks, starting the number of days you choose
         before (and in Focus by the day); <em>Renewing soon</em> lists what's coming up. <em>Keep until</em> puts it under <em>Can be
         shredded</em> once that day's past.</li>
-      <li><strong>Sharing</strong> is by drawer: everyone in the group sees what's filed in it (editors can change it and file it).
-        Filing a document in your own drawers too stays private, and filing a note doesn't share the note. Only whoever added a document
+      <li><strong>Sharing:</strong> whoever made a folder can share it with a group (its menu → <em>Share with</em>), with the folders
+        inside it: everyone in the group sees what's filed there (editors can change it and file it). A folder made in, or moved into,
+        a shared folder is shared the same way. Filing a document in your own folders too stays private, and filing a note doesn't share the note. Only whoever added a document
         can put it in the Trash.</li>
       <li>Search (top right) finds documents by title, who it's from, notes, tags, folders and file names (and plurals).</li>
     </ul>
@@ -881,7 +925,9 @@
       <li>The <strong>Links</strong> list keeps web pages you use often: paste a URL, give it a name, file it in folders
         (drag to rearrange, or drop on a folder to move it in).</li>
       <li><strong>Star</strong> a link to put it in the <strong>toolbar</strong> across the top of every list, for one-click access.</li>
-      <li>Give a link an SVG <strong>icon</strong> (✎ → Upload icon or From URL) and the toolbar shows just the icon, saving space.</li>
+      <li><strong>Star a folder</strong> and it's on the toolbar as a menu: click it for the links inside (the folders inside it are
+        headings in the menu). Click it again, press Escape or Back, or click anywhere else to close it.</li>
+      <li>Give a link or a folder an SVG <strong>icon</strong> (✎ → Upload icon or From URL) and the toolbar shows just the icon, saving space.</li>
       <li><strong>Shortcuts:</strong> a project's page, a journal and an inventory each have <em>☆ Add to the toolbar</em>, for a
         button at the top that goes straight to it (on a phone, just its icon). <em>★ On the toolbar</em> takes it off again.</li>
       <li><strong>Icons of their own:</strong> <em>Icon…</em> beside it gives a project, journal or inventory an icon: pick one,

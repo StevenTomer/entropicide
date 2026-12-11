@@ -294,6 +294,7 @@ body.is-dragging-link .link-end { display: block; }
 .badge { background: var(--side); border: 1px solid var(--line); border-radius: 0.25rem; padding: 0 0.3125rem; }
 .proj { color: var(--accent); }
 .tag { background: var(--accent-soft); color: var(--accent); border-radius: 0.625rem; padding: 0 0.4375rem; }
+button.tag { border: 0; font: inherit; cursor: pointer; }
 .overdue { color: var(--overdue); font-weight: 600; }
 .due-today { color: var(--today); font-weight: 600; }
 .energy-high { color: var(--danger); }
@@ -1175,6 +1176,8 @@ dialog.iv-wizard { width: min(32rem, calc(100vw - 1rem)); }
 /* A drop-down (category, class) on a product's, a class's and Add a product's pages. */
 .pd-select { display: flex; flex-direction: column; gap: 0.25rem; margin-top: 0.75rem; font-weight: 600; }
 .pd-select select { font-weight: normal; max-width: 100%; }
+.pd-select input { font-weight: normal; }
+.iv-tag { max-width: 12rem; }
 .ii-class p { margin: 0.25rem 0; }
 .iv-class { font-size: inherit; text-align: left; }
 /* By category: a class's products together, indented under a line for the class. */

@@ -114,7 +114,9 @@ venv/bin/python manage.py create-user me --admin      # uses ./data/entropicide.
   a **class** (`product_classes`, `products.class_id`: any brand of baking soda): then its item's own
   minimum is ignored, and the class's for that inventory (`class_stock`) is held against the total
   of its products' items there, worked out in the browser (inventory.js `classLow`, `lowClasses`;
-  shopping.js class rows). `join_class` moves a joining product's minimums to the class.
+  shopping.js class rows). `join_class` moves a joining product's minimums to the class. Products
+  and classes have tags too (`product_tags`, `class_tags`, from the same `tags`; `set_thing_tags`),
+  which their items show as their own (inventory.js `allTags`).
   Barcode lookups (`look_up`) use Open Food Facts, UPCitemdb, and Walmart product pages, found
   through Serper with the user's key, or a pasted link. Walmart's search page refuses programs;
   don't try to get past that. A lookup's picture is fetched only by a server-side token

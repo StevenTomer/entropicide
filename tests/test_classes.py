@@ -97,3 +97,26 @@ def test_export_and_upgrade(app, user_client, tmp_path):
     conn = sqlite3.connect(path)
     assert "class_id" in {r[1] for r in conn.execute("PRAGMA table_info(products)")}
     assert conn.execute("PRAGMA integrity_check").fetchone()[0] == "ok"
+
+
+def test_tags_on_products_and_classes(app, user_client):
+    ann = user_client("ann")
+    mix = ann.post("/api/products", json={"name": "Pancake mix", "tags": ["Gluten free baking mixes", " "]}, headers=H).get_json()
+    assert mix["tags"] == ["Gluten free baking mixes"]
+    cls = ann.post("/api/classes", json={"name": "Brownie mix", "tags": ["Gluten free baking mixes", "Sweets"]}, headers=H).get_json()
+    assert cls["tags"] == ["Gluten free baking mixes", "Sweets"]
+    assert ann.patch(f"/api/classes/{cls['id']}", json={"tags": ["Sweets"]}, headers=H).get_json()["tags"] == ["Sweets"]
+    assert ann.patch(f"/api/products/{mix['id']}", json={"tags": "nope"}, headers=H).status_code == 400
+    # One set of tags: renaming one onto another (in Settings) merges them, here too.
+    tags = {t["name"]: t["id"] for t in data(ann)["tags"]}
+    ann.patch(f"/api/tags/{tags['Sweets']}", json={"name": "Gluten free baking mixes"}, headers=H)
+    d = data(ann)
+    assert [p["tags"] for p in d["products"]] == [["Gluten free baking mixes"]]
+    assert [c["tags"] for c in d["product_classes"]] == [["Gluten free baking mixes"]]
+    # Deleting the tag takes it off both; and the export has them.
+    ann.patch(f"/api/products/{mix['id']}", json={"tags": ["GF"]}, headers=H)
+    out = json.loads(zipfile.ZipFile(io.BytesIO(ann.get("/api/export").get_data())).read("data.json"))
+    assert out["products"][0]["tags"] == ["GF"] and out["product_classes"][0]["tags"] == ["Gluten free baking mixes"]
+    ann.delete(f"/api/tags/{tags['Gluten free baking mixes']}", headers=H)
+    assert data(ann)["product_classes"][0]["tags"] == []
+    assert rows(app, "SELECT COUNT(*) AS n FROM class_tags") == [{"n": 0}]

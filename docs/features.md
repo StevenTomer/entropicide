@@ -64,6 +64,8 @@ In brief:
   - **Classes (any brand will do):** products that are all as good as each other (baking soda,
     soy sauce) are counted together against one minimum per inventory; the class, not a brand,
     goes on the shopping list, and ticking it off asks which brand came (or scans it).
+  - **Tags** on things, and on products and classes (which everything of them has); the list
+    can be narrowed to one tag.
 - **Documents** (a file cabinet): papers (PDFs, photos, scans made into one PDF, PDFs captured
   from other apps or opened with Entropicide) with the date on them, who they're from, tags and
   notes, in drawers and folders; a document can be in several folders (links, not copies), and notes and journal entries can be filed too. Renewal reminders become tasks;

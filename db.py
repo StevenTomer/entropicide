@@ -582,6 +582,19 @@ CREATE TABLE IF NOT EXISTS document_tags (
     PRIMARY KEY (document_id, tag_id)
 );
 
+-- Tags on products and product classes (what a thing is: "Gluten free baking mixes"), from
+-- the same tags as documents', so renaming or deleting one in Settings does them too.
+CREATE TABLE IF NOT EXISTS product_tags (
+    product_id INTEGER NOT NULL REFERENCES products(id) ON DELETE CASCADE,
+    tag_id     INTEGER NOT NULL REFERENCES tags(id) ON DELETE CASCADE,
+    PRIMARY KEY (product_id, tag_id)
+);
+CREATE TABLE IF NOT EXISTS class_tags (
+    class_id INTEGER NOT NULL REFERENCES product_classes(id) ON DELETE CASCADE,
+    tag_id   INTEGER NOT NULL REFERENCES tags(id) ON DELETE CASCADE,
+    PRIMARY KEY (class_id, tag_id)
+);
+
 -- Files attached to documents (and products' pictures). A file's bytes are stored once
 -- (blobs) however many things have it, e.g. every copy of a repeating task: on disk, in the
 -- files folder beside the database, named by their sha256 (files_dir, put_blob). The

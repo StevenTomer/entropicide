@@ -1298,6 +1298,34 @@ def set_tags(item_id, names):
         conn.execute("INSERT OR IGNORE INTO document_tags VALUES (?, ?)", (item_id, tag["id"]))
 
 
+# Tags on products and classes (product_tags, class_tags), from g.user's tags.
+THING_TAGS = {"products": ("product_tags", "product_id"), "product_classes": ("class_tags", "class_id")}
+
+
+def set_thing_tags(table, row_id, names):
+    """Replaces a product's or class's tags, making new tags (g.user's) as needed. Not committed."""
+    link, col = THING_TAGS[table]
+    if not isinstance(names, list):
+        raise ValueError("Tags are a list.")
+    conn = db.get_db()
+    conn.execute(f"DELETE FROM {link} WHERE {col} = ?", (row_id,))
+    for name in {str(n).strip()[:100] for n in names if str(n or "").strip()}:
+        conn.execute("INSERT OR IGNORE INTO tags (user_id, name) VALUES (?, ?)", (g.user["id"], name))
+        tag = conn.execute("SELECT id FROM tags WHERE user_id = ? AND name = ?", (g.user["id"], name)).fetchone()
+        conn.execute(f"INSERT OR IGNORE INTO {link} ({col}, tag_id) VALUES (?, ?)", (row_id, tag["id"]))
+
+
+def thing_tags(table, ids):
+    """{product or class id: [tag names]}."""
+    link, col = THING_TAGS[table]
+    ids = list(ids) or [0]
+    out = {}
+    for r in db.get_db().execute(f"SELECT l.{col} AS id, t.name FROM {link} l JOIN tags t ON t.id = l.tag_id "
+                                 f"WHERE l.{col} IN ({marks_for(ids)}) ORDER BY t.name COLLATE NOCASE", ids):
+        out.setdefault(r["id"], []).append(r["name"])
+    return out
+
+
 def check_ref(table, value):
     if value in (None, ""):
         return None
@@ -1894,11 +1922,13 @@ def items_json(rows):
 
 def products_json(rows):
     codes = codes_of([r["id"] for r in rows])
+    tags = thing_tags("products", [r["id"] for r in rows])
     out = []
     for r in rows:
         p = {k: r[k] for k in r.keys() if k not in ("image_blob_id", "image_mime")}
         p["used_up"] = bool(r["used_up"])
         p["codes"] = codes.get(r["id"], [])
+        p["tags"] = tags.get(r["id"], [])
         # (The picture's address changes with it, so the browser can keep it for long.)
         p["image"] = url_for("product_image", product_id=r["id"], v=r["image_blob_id"]) if r["image_blob_id"] else None
         out.append(p)
@@ -2025,6 +2055,8 @@ def write_product(data, row=None):
         set_product_codes(product_id, data["codes"])
     if "class_id" in data:
         join_class(product_id, data["class_id"])
+    if "tags" in data:
+        set_thing_tags("products", product_id, data["tags"])
     if data.get("image_lookup"):
         picture_from_lookup(product_id, str(data["image_lookup"]))
     elif "image" in data and data["image"] is None:
@@ -2075,7 +2107,8 @@ def product_class(class_id, change=False):
 
 
 def classes_json(rows):
-    return [dict(r) | {"critical": bool(r["critical"])} for r in rows]
+    tags = thing_tags("product_classes", [r["id"] for r in rows])
+    return [dict(r) | {"critical": bool(r["critical"]), "tags": tags.get(r["id"], [])} for r in rows]
 
 
 def join_class(product_id, class_id):
@@ -2112,6 +2145,8 @@ def create_class():
             (g.user["id"], *fields.values())).lastrowid
         for pid in data.get("products") or []:
             join_class(product(int(pid), change=True)["id"], class_id)
+        if "tags" in data:
+            set_thing_tags("product_classes", class_id, data["tags"])
     except (ValueError, TypeError) as e:
         conn.rollback()
         return bad(str(e))
@@ -2124,14 +2159,18 @@ def create_class():
 def update_class(class_id):
     product_class(class_id, change=True)
     conn = db.get_db()
+    data = body()
     try:
-        fields = class_fields(body())
+        fields = class_fields(data)
+        if "tags" in data:
+            set_thing_tags("product_classes", class_id, data["tags"])
     except (ValueError, TypeError) as e:
+        conn.rollback()
         return bad(str(e))
     if fields:
         conn.execute(f"UPDATE product_classes SET {', '.join(f'{k} = ?' for k in fields)}, updated_at = datetime('now') WHERE id = ?",
                      (*fields.values(), class_id))
-        conn.commit()
+    conn.commit()
     return jsonify(classes_json([product_class(class_id)])[0])
 
 
@@ -5589,6 +5628,9 @@ def rename_tag(tag_id):
         # Renaming onto an existing tag merges the two.
         conn.execute("INSERT OR IGNORE INTO document_tags SELECT document_id, ? FROM document_tags "
                      "WHERE tag_id = ?", (existing["id"], tag_id))
+        for link, col in THING_TAGS.values():
+            conn.execute(f"INSERT OR IGNORE INTO {link} ({col}, tag_id) SELECT {col}, ? FROM {link} WHERE tag_id = ?",
+                         (existing["id"], tag_id))
         conn.execute("DELETE FROM tags WHERE id = ?", (tag_id,))
     else:
         conn.execute("UPDATE tags SET name = ? WHERE id = ?", (name, tag_id))
@@ -5862,7 +5904,8 @@ def export_data():
             "inventories": inventories,
             "items": items,
             "products": products,
-            "product_classes": rows("SELECT id, name, category, unit, critical, created_at FROM product_classes WHERE user_id = ? ORDER BY id"),
+            "product_classes": classes_json(conn.execute(
+                "SELECT id, name, category, unit, critical, created_at FROM product_classes WHERE user_id = ? ORDER BY id", (uid,)).fetchall()),
             "class_stock": rows("SELECT s.* FROM class_stock s JOIN product_classes c ON c.id = s.class_id WHERE c.user_id = ? "
                                 "ORDER BY s.class_id, s.inventory_id"),
         }, indent=1, default=str))

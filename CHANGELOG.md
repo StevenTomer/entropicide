@@ -10,6 +10,9 @@ Settings → Troubleshooting.
   When there are too few, the class goes on the shopping list, not a brand; scanning any of its
   brands counts toward it. Make one from a product's page (Class) or Products (+ New class).
   Shown by category, a class's brands are together, under a line for the class.
+- **Tags on products and product classes** (“Gluten Free Baking Mixes”): everything of them has
+  the tags, in every inventory. Tap a tag on a row, or choose one above the list, to see only what
+  has it. Class and Category on a product's page are drop-down lists now.
 - **Inventory's line of places folds away:** tap 📍 above it; on a phone it starts folded, showing
   just the place chosen.
 - **Folders of links on the toolbar:** star a folder in Links and it's a menu on the toolbar of

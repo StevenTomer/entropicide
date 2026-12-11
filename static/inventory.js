@@ -21,6 +21,7 @@
 const IV = {
   inv: Number(load("inventory", "")) || null,
   filter: load("inventoryFilter", ""),           // "" all | low | kept | lent
+  tag: load("inventoryTag", ""),                 // only things with this tag ("": any)
   layout: load("inventoryLayout", "places"),     // places | categories | names
   place: null,                                   // a place to show alone (from a label)
   placesOpen: load("inventoryPlacesOpen", ""),   // the line of places shown ("1"), folded ("0"), or as the screen suits ("")
@@ -70,6 +71,10 @@ function lowClasses(invId = null) {
 // What's low (things, and classes): the number on Inventory in the sidebar.
 const lowCount = (invId = null) => (S.data.items || []).filter((i) => (invId === null || i.inventory_id === invId) && isLow(i)).length +
   lowClasses(invId).length;
+// A thing's tags: its own, its product's and its class's (Gluten free baking mixes).
+const allTags = (it) => [...new Set([...it.tags, ...((it.product_id && productById(it.product_id)?.tags) || []), ...(classOf(it)?.tags || [])])]
+  .sort(natural);
+
 // Low by itself, or one of a class that's low here (for the Low filter, and the row's colour).
 const lowHere = (it) => isLow(it) || (it.used_up && !!classOf(it) && classLow(it.inventory_id, classOf(it)));
 const fmtQty = (n) => (Number.isInteger(n) ? String(n) : String(Math.round(n * 100) / 100));
@@ -150,6 +155,13 @@ function chosenValue(t) {
   if (t.value !== OTHER) return t.value;
   return prompt(t.dataset.ask || "Its name")?.trim() || null;
 }
+// Tags (a product's or a class's): typed, comma separated, from the same tags as everything else.
+const splitTags = (text) => text.split(",").map((x) => x.trim()).filter(Boolean);
+function tagsField(attr, tags) {
+  return `<label class="pd-select">Tags <input ${attr}="tags" value="${h((tags || []).join(", "))}" list="iv-tag-list"
+    placeholder="comma, separated (Gluten free baking mixes)" autocomplete="off"></label>
+    <datalist id="iv-tag-list">${(S.data.tags || []).map((t) => `<option value="${h(t.name)}">`).join("")}</datalist>`;
+}
 const categoryChoices = (inv) => categoryList(inv).map((c) => [c, c]);
 const categorySelect = (attr, inv, value) => pickSelect(attr, "category", categoryChoices(inv), value,
   { none: "No category", other: "Another category…", ask: "The new category's name" });
@@ -205,6 +217,7 @@ function renderInventory(el) {
   <div class="iv-filters">
     ${[["", `All · ${items.length}`], usesUp && ["low", `Low · ${low}`], keeps && ["kept", "Kept"], keeps && ["lent", `Lent · ${lent}`]]
       .filter(Boolean).map(([f, label]) => `<button type="button" class="cat-chip${IV.filter === f ? " on" : ""}" data-filter="${f}">${label}</button>`).join("")}
+    ${tagSelect(items)}
     <select class="iv-layout" aria-label="Order">${options([["places", "By place"], ["categories", "By category"], ["names", "A–Z"]], IV.layout)}</select>
   </div>
   ${(S.data.locations || []).some((l) => l.inventory_id === inv.id) ? `<details class="iv-place-line"${placesShown() ? " open" : ""}>
@@ -290,7 +303,8 @@ function shownItems(inv, items) {
   return items.filter((it) =>
     (!IV.filter || (IV.filter === "low" ? lowHere(it) : IV.filter === "kept" ? !it.used_up : !!it.lent_to)) &&
     (!inPlace || inPlace.has(it.location_id)) &&
-    (!q || q([it.name, it.brand, it.category, it.store, classOf(it)?.name || "", ...it.codes, ...it.tags, placePath(it.location_id), it.lent_to || ""])));
+    (!IV.tag || allTags(it).includes(IV.tag)) &&
+    (!q || q([it.name, it.brand, it.category, it.store, classOf(it)?.name || "", ...it.codes, ...allTags(it), placePath(it.location_id), it.lent_to || ""])));
 }
 
 // By category, a class's products are together, under the class's category (its own, else its
@@ -332,7 +346,8 @@ function itemRow(it, withPlace, inClass = false) {
     // (What it is, a tap away: its product's page, and its page at a shop.)
     it.product_id && productById(it.product_id) && !IV.selecting ? '<button type="button" class="link iv-product" title="Open the product: its picture, barcodes, ⚡ …">Product</button>' : "",
     it.url && !IV.selecting ? `<a class="sh-link" href="${h(it.url)}" target="_blank" rel="noopener noreferrer" title="${h(it.url)}">${h(hostOf(it.url) || "Its page")} ↗</a>` : "",
-    ...it.tags.map((t) => `<span class="tag">${h(t)}</span>`),
+    ...allTags(it).map((t) => IV.selecting ? `<span class="tag">${h(t)}</span>`
+      : `<button type="button" class="tag iv-tag-pick" data-tag="${h(t)}" title="Only what's tagged ${h(t)}">${h(t)}</button>`),
   ].filter(Boolean).join("");
   const count = it.used_up
     ? `<span class="iv-count-ctl"><button type="button" class="iv-minus" aria-label="One less">−</button>
@@ -355,6 +370,15 @@ function classChip(it) {
   const st = classStock(it.inventory_id, cls), low = classLow(it.inventory_id, cls), unit = shownUnit(cls.unit);
   return `<button type="button" class="link iv-class${low ? " iv-low" : ""}" data-class="${cls.id}" title="Any of its products will do: they're counted together">🧺 ${h(cls.name)}:
     ${fmtQty(classTotal(it.inventory_id, cls))}${unit ? ` ${h(unit)}` : ""} in all${st?.keep_at_least != null ? `${low ? ", low" : ""} (keep ${fmtQty(st.keep_at_least)})` : ""}</button>`;
+}
+
+// Only what has a tag (its own, its product's or its class's): a drop-down of the tags here.
+function tagSelect(items) {
+  const tags = [...new Set(items.flatMap(allTags))].sort(natural);
+  if (IV.tag && !tags.includes(IV.tag)) tags.unshift(IV.tag);
+  if (!tags.length) return "";
+  return `<select class="iv-tag" aria-label="Tag" title="Only what has a tag (its own, its product's or its class's)">${options(
+    [["", "Any tag"], ...tags.map((t) => [t, `🏷 ${t}`])], IV.tag)}</select>`;
 }
 
 function inventoryShareField(inv) {
@@ -1371,18 +1395,18 @@ function openProducts() {
   let q = "";
   const draw = () => {
     const test = wordsTest(q);
-    const all = (S.data.products || []).filter((p) => !test || test([fullName(p), p.category, ...p.codes]));
+    const all = (S.data.products || []).filter((p) => !test || test([fullName(p), p.category, ...p.codes, ...p.tags]));
     const where = (p) => (S.data.items || []).filter((i) => i.product_id === p.id).map((i) => inventoryById(i.inventory_id)?.name).filter(Boolean);
-    $(".pr-class-list", dlg).innerHTML = (S.data.product_classes || []).filter((c) => !test || test([c.name, c.category])).map((c) => {
+    $(".pr-class-list", dlg).innerHTML = (S.data.product_classes || []).filter((c) => !test || test([c.name, c.category, ...c.tags])).map((c) => {
       const n = classMembers(c).length;
       return `<li><button type="button" class="pr-class" data-class="${c.id}"><span class="pr-class-icon" aria-hidden="true">🧺</span>
-        <span class="pr-name">${h(c.name)} <span class="muted small">${h([c.category, `${n} product${n === 1 ? "" : "s"}, any will do`].filter(Boolean).join(" · "))}</span></span>
+        <span class="pr-name">${h(c.name)} <span class="muted small">${h([c.category, `${n} product${n === 1 ? "" : "s"}, any will do`, ...c.tags.map((t) => `🏷 ${t}`)].filter(Boolean).join(" · "))}</span></span>
       </button></li>`;
     }).join("");
     $(".pr-products", dlg).innerHTML = all.map((p) => `<li><button type="button" class="pr-open" data-product="${p.id}">
         ${p.image ? `<img src="${h(p.image)}" alt="" loading="lazy">` : "<span></span>"}
         <span class="pr-name">${h(fullName(p))}${p.size ? ` <span class="muted small">${h(p.size)}</span>` : ""}
-          <span class="muted small">${h([p.category, where(p).join(", ") || "in no inventory", p.codes.length ? `${p.codes.length} barcode${p.codes.length > 1 ? "s" : ""}` : "no barcode"].filter(Boolean).join(" · "))}</span></span>
+          <span class="muted small">${h([p.category, where(p).join(", ") || "in no inventory", p.codes.length ? `${p.codes.length} barcode${p.codes.length > 1 ? "s" : ""}` : "no barcode", ...p.tags.map((t) => `🏷 ${t}`)].filter(Boolean).join(" · "))}</span></span>
       </button></li>`).join("") || `<li class="muted">${q ? "None match." : "No products yet."}</li>`;
   };
   dlg.innerHTML = `<form method="dialog" class="dlg-head"><h2>Products</h2><button class="icon" aria-label="Close">✕</button></form>
@@ -1436,6 +1460,7 @@ function openProduct(id, inv = currentInventory()) {
     <h3>Counted in</h3>${pickChips("unit", unitList(), p.unit, "Other unit").replaceAll("data-w=", "data-f=")}
     <label class="check"><input type="checkbox" data-f="used_up" ${p.used_up ? "checked" : ""}> Used up, and bought again (else it's kept)</label>
     ${p.used_up ? classField(p) : ""}
+    ${tagsField("data-f", p.tags)}
     <label class="check"><input type="checkbox" data-f="critical" ${p.critical ? "checked" : ""}> ⚡ Critical: when it's on the shopping list, it's in Focus too</label>
     <div class="ii-codes"><span>Barcodes</span> ${p.codes.map((c) => `<span class="ii-code"><code>${h(c)}</code><button type="button" class="link pd-code-view" data-code="${h(c)}"
       title="Show it as a barcode, to scan">View</button><button type="button" class="link pd-code-del" data-code="${h(c)}" aria-label="Remove">✕</button></span>`).join("") || '<span class="muted">none</span>'}
@@ -1453,6 +1478,7 @@ function openProduct(id, inv = currentInventory()) {
   dlg.onchange = async (e) => {
     const t = e.target, f = t.dataset.f;
     if (!f) return;
+    if (f === "tags") return saveProduct({ tags: splitTags(t.value) });
     if (f === "class_id") {
       if (t.value === OTHER) { t.value = p.class_id ? String(p.class_id) : ""; return newClass(p, inv); }
       return saveProduct({ class_id: t.value ? Number(t.value) : null });
@@ -1589,6 +1615,7 @@ function openClass(id, inv = currentInventory()) {
     <input class="cl-find" placeholder="+ Add a product: find it by name" aria-label="Add a product to the class">
     <ul class="plain pr-list cl-found"></ul>
     <label class="pd-select">Category ${categorySelect("data-c", inv, c.category)}</label>
+    ${tagsField("data-c", c.tags)}
     <h3>Counted in</h3>${pickChips("unit", unitList(), c.unit, "Other unit")}
     <label class="check"><input type="checkbox" data-c="critical" ${c.critical ? "checked" : ""}> ⚡ Critical: when it's on the shopping list, it's in Focus too</label>
     <p class="ii-foot">${mine ? '<button type="button" class="danger cl-delete">Delete the class</button>' : ""}</p>`;
@@ -1606,6 +1633,7 @@ function openClass(id, inv = currentInventory()) {
   dlg.onchange = (e) => {
     const t = e.target;
     if (t.dataset.cf) return saveClassStock(c, Number(t.closest(".cl-stock").dataset.inv), t.closest(".cl-stock"));
+    if (t.dataset.c === "tags") return saveClass({ tags: splitTags(t.value) });
     if (t.dataset.c) {
       const value = t.type === "checkbox" ? t.checked : t.tagName === "SELECT" ? chosenValue(t) : t.value;
       return value === null ? openClass(id, inv) : saveClass({ [t.dataset.c]: value });
@@ -1678,6 +1706,8 @@ function openItem(id) {
       ? `Lent to <b>${h(it.lent_to)}</b>${it.lent_on ? ` on ${h(fmtDate(it.lent_on))}` : ""}. <button type="button" class="ii-returned">It's back</button>`
       : `<button type="button" class="ii-lend-btn">Lend it…</button>`}</div>`}
     <label>Tags <input data-f="tags" value="${h(it.tags.join(", "))}" placeholder="comma, separated"></label>
+    ${allTags(it).filter((t) => !it.tags.includes(t)).length ? `<p class="muted small">And from its product or class (change them there):
+      ${allTags(it).filter((t) => !it.tags.includes(t)).map((t) => `<span class="tag">${h(t)}</span>`).join(" ")}</p>` : ""}
     <div class="cb-filing ii-papers"><span class="ii-place-head">Documents</span>
       ${(it.related || []).filter((r) => r.kind === "paper").map((r) => `<button type="button" class="cb-chip link ii-open-paper" data-paper="${r.id}"
         title="Open it">📄 ${h(r.title || "Untitled")}</button>`).join("") || '<span class="muted small">None (its manual, warranty, receipt …).</span>'}
@@ -2001,6 +2031,7 @@ function bindInventory() {
       return refresh();
     }
     if (row && b.classList.contains("iv-open")) return openItem(Number(row.dataset.item));
+    if (b.classList.contains("iv-tag-pick")) { IV.tag = IV.tag === b.dataset.tag ? "" : b.dataset.tag; save("inventoryTag", IV.tag); return renderList(); }
     if (b.classList.contains("iv-class")) return openClass(Number(b.dataset.class), inv);
     if (row && b.classList.contains("iv-product")) return openProduct(itemById(Number(row.dataset.item)).product_id, inv);
     if (row && (b.classList.contains("iv-minus") || b.classList.contains("iv-plus"))) {
@@ -2017,6 +2048,7 @@ function bindInventory() {
     if (S.view !== "inventory") return;
     const t = e.target, inv = currentInventory();
     if (t.matches(".iv-layout")) { IV.layout = t.value; save("inventoryLayout", t.value); renderList(); }
+    if (t.matches(".iv-tag")) { IV.tag = t.value; save("inventoryTag", t.value); renderList(); }
     // (The line of places along the top: only what's in the one chosen.)
     else if (t.matches(".iv-place-value")) { IV.place = Number(t.value) || null; renderList(); }
     else if (t.matches(".iv-shoplist")) {

@@ -12,7 +12,10 @@ Settings → Troubleshooting.
   Shown by category, a class's brands are together, under a line for the class.
 - **Tags on products and product classes** (“Gluten Free Baking Mixes”): everything of them has
   the tags, in every inventory. Tap a tag on a row, or choose one above the list, to see only what
-  has it. Class and Category on a product's page are drop-down lists now.
+  has it. Class and Category on a product's page are drop-down lists now. The shopping list shows
+  tags too.
+- **Inventory windows:** tap a thing's picture (in its window) to see it larger; a click outside a
+  thing's, product's or class's window closes it.
 - **Inventory's line of places folds away:** tap 📍 above it; on a phone it starts folded, showing
   just the place chosen.
 - **Folders of links on the toolbar:** star a folder in Links and it's a menu on the toolbar of

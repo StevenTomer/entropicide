@@ -1365,6 +1365,23 @@ function barcodeSvg(code) {
 }
 
 // Something shown large, filling the screen (a barcode, to scan; a picture): a tap closes it.
+// A click outside a dialog's box (on the dimmed page around it) closes it, as ✕ does. (Only a
+// press and release both outside: dragging out of a box while selecting text doesn't.)
+function closeOnBackdrop(dlg) {
+  if (dlg.dataset.backdrop) return;
+  dlg.dataset.backdrop = "1";
+  const outside = (e) => {
+    const r = dlg.getBoundingClientRect();
+    return e.target === dlg && (e.clientX < r.left || e.clientX > r.right || e.clientY < r.top || e.clientY > r.bottom);
+  };
+  let pressedOutside = false;
+  dlg.addEventListener("pointerdown", (e) => { pressedOutside = outside(e); });
+  dlg.addEventListener("click", (e) => {
+    if (pressedOutside && outside(e)) dlg.close();
+    pressedOutside = false;
+  });
+}
+
 function showLarge(html, caption = "") {
   const dlg = document.createElement("dialog");
   dlg.className = "show-large";
@@ -1439,6 +1456,7 @@ function openProduct(id, inv = currentInventory()) {
     dlg.id = "product-dialog";
     dlg.className = "iv-wizard";
     document.body.append(dlg);
+    closeOnBackdrop(dlg);
   }
   dlg.dataset.product = id;
   const may = p.user_id === S.data.user.id || invItemsOf(p).some((i) => canChange(i));
@@ -1582,6 +1600,7 @@ function openClass(id, inv = currentInventory()) {
     dlg.id = "class-dialog";
     dlg.className = "iv-wizard";
     document.body.append(dlg);
+    closeOnBackdrop(dlg);
   }
   const mine = c.user_id === S.data.user.id;
   const members = classMembers(c).sort((a, b) => natural(fullName(a), fullName(b)));
@@ -1681,6 +1700,7 @@ function openItem(id) {
     dlg.addEventListener("change", itemChanged);
     dlg.addEventListener("click", itemClicked);
     dlg.addEventListener("close", () => renderList());
+    closeOnBackdrop(dlg);
   }
   dlg.dataset.item = id;
   // (A message shown inside the dialog is kept out of the way of the redraw, and put back.)
@@ -1689,7 +1709,7 @@ function openItem(id) {
   const pic = pictureOf(it);
   const files = (it.attachments || []).filter((f) => !IMAGE_TYPES.includes(f.mime) || !it.used_up);
   dlg.innerHTML = `<form method="dialog" class="dlg-head">
-      ${pic ? `<img class="ii-pic" src="${h(pic)}" alt="">` : ""}
+      ${pic ? `<img class="ii-pic" src="${h(pic)}" alt="" title="Show it larger">` : ""}
       <div class="ii-title"><b>${h(it.name)}</b>${it.brand ? `<span class="muted">${h(it.brand)}${p?.size ? ` · ${h(p.size)}` : ""}</span>` : ""}</div>
       <button class="icon" aria-label="Close">✕</button></form>
     <p class="small">${p ? '<button type="button" class="link ii-product">Edit product (name, picture, barcodes, unit) …</button>' : ""}
@@ -1778,6 +1798,7 @@ async function itemChanged(e) {
 
 async function itemClicked(e) {
   const b = e.target.closest("button"), id = Number($("#item-dialog").dataset.item), it = itemById(id);
+  if (e.target.matches(".ii-pic") && it) return showLarge(`<img src="${h(e.target.src)}" alt="">`, [it.brand, it.name].filter(Boolean).join(" "));
   if (!b || !it) return;
   if (b.classList.contains("ii-open-paper")) {
     const p = Number(b.dataset.paper);

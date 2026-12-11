@@ -295,6 +295,7 @@ body.is-dragging-link .link-end { display: block; }
 .proj { color: var(--accent); }
 .tag { background: var(--accent-soft); color: var(--accent); border-radius: 0.625rem; padding: 0 0.4375rem; }
 button.tag { border: 0; font: inherit; cursor: pointer; }
+.ii-pic { cursor: zoom-in; }
 .overdue { color: var(--overdue); font-weight: 600; }
 .due-today { color: var(--today); font-weight: 600; }
 .energy-high { color: var(--danger); }

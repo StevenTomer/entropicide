@@ -36,7 +36,7 @@ function shoppingRows(listId = null) {
     const p = it.product_id && productById(it.product_id);
     const need = Math.max((it.restock_to ?? it.keep_at_least) - it.quantity, 1);
     rows.push({ key: `low:${it.id}`, kind: "low", item: it, name: it.name, brand: it.brand, unit: it.unit,
-      category: it.category, image: pictureOf(it), critical: !!p?.critical, need, inv, url: p?.url || it.url || "" });
+      category: it.category, image: pictureOf(it), critical: !!p?.critical, need, inv, url: p?.url || it.url || "", tags: allTags(it) });
   }
   // A class (any brand of baking soda) low in an inventory: one row for it, never its brands.
   for (const { cls, inv: invId, total, stock } of lowClasses()) {
@@ -44,7 +44,7 @@ function shoppingRows(listId = null) {
     if (!inv || (listId !== null && shoppingListFor(inv) !== listId)) continue;
     const last = classLast(invId, cls);
     rows.push({ key: `class:${invId}:${cls.id}`, kind: "class", cls, total, stock, name: cls.name, brand: "", unit: cls.unit,
-      category: cls.category, image: last?.image || "", critical: !!cls.critical, inv, url: "",
+      category: cls.category, image: last?.image || "", critical: !!cls.critical, inv, url: "", tags: cls.tags || [],
       need: Math.max((stock.restock_to ?? stock.keep_at_least) - total, 1) });
   }
   for (const e of S.data.shopping_entries || []) {
@@ -52,7 +52,8 @@ function shoppingRows(listId = null) {
     const p = e.product;
     rows.push({ key: `entry:${e.id}`, kind: "entry", entry: e, name: p ? p.name : e.name, brand: p?.brand || "",
       unit: p?.unit || "", category: p?.category || "", image: p?.image || "", critical: !!(e.critical || p?.critical), url: p?.url || "",
-      need: e.quantity, inv: e.inventory_id && inventoryById(e.inventory_id) });
+      need: e.quantity, inv: e.inventory_id && inventoryById(e.inventory_id),
+      tags: (e.product_id && productById(e.product_id)?.tags) || p?.tags || [] });
   }
   return rows;
 }
@@ -80,6 +81,7 @@ function shoppingRow(r) {
     r.need ? `<span>Get ${fmtQty(r.need)}${unit ? ` ${h(unit)}` : ""}</span>` : "",
     r.inv ? `<span>for ${h(r.inv.name)}</span>` : r.kind === "entry" && !r.entry.product_id ? '<span class="muted">one-off</span>' : "",
     // (Its page at a shop, to order it or check the price there.)
+    ...r.tags.map((t) => `<span class="tag">${h(t)}</span>`),
     r.url ? `<a class="sh-link" href="${h(r.url)}" target="_blank" rel="noopener noreferrer" title="${h(r.url)}">${h(hostOf(r.url) || "Its page")} ↗</a>` : "",
   ].filter(Boolean).join("");
   return `<div class="sh-row${r.critical ? " critical" : ""}" data-sh="${r.key}">

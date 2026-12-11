@@ -1814,12 +1814,13 @@ def shopping_json(rows):
     """Shopping entries as the browser gets them: with what's needed of a product's (its name,
     brand, unit, category, ⚡ and picture), as a list shared with you may hold others' products."""
     conn, out = db.get_db(), []
+    tags = thing_tags("products", {r["product_id"] for r in rows if r["product_id"]})
     for r in rows:
         e = dict(r) | {"critical": bool(r["critical"])}
         p = r["product_id"] and conn.execute("SELECT * FROM products WHERE id = ?", (r["product_id"],)).fetchone()
         if p:
             e |= {"product": {"name": p["name"], "brand": p["brand"], "unit": p["unit"], "category": p["category"],
-                              "critical": bool(p["critical"]), "url": p["url"],
+                              "critical": bool(p["critical"]), "url": p["url"], "tags": tags.get(p["id"], []),
                               "image": url_for("product_image", product_id=p["id"], v=p["image_blob_id"]) if p["image_blob_id"] else None}}
         out.append(e)
     return out

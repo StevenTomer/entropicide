@@ -1174,6 +1174,10 @@ dialog.iv-wizard { width: min(32rem, calc(100vw - 1rem)); }
 .ii-class { margin: 0.5rem 0; }
 .ii-class p { margin: 0.25rem 0; }
 .iv-class { font-size: inherit; text-align: left; }
+/* By category: a class's products together, indented under a line for the class. */
+.iv-class-head { display: flex; gap: 0.5rem; align-items: baseline; flex-wrap: wrap; padding: 0.5rem 0.25rem 0.125rem; border-bottom: 1px solid var(--line); }
+.iv-class-head .iv-class { font-weight: 600; }
+.iv-row.iv-in-class { padding-left: 1.25rem; }
 .pr-class-list + .pr-products { margin-top: 0; }
 .item-dialog .dlg-head { gap: 0.625rem; }
 .ii-pic { width: 3.5rem; height: 3.5rem; object-fit: contain; border-radius: 0.5rem; background: var(--panel); }

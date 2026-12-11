@@ -197,7 +197,7 @@ function renderInventory(el) {
   const groups = new Map();
   if (shown.length) {
     const key = IV.layout === "places" ? (it) => (it.location_id && locationById(it.location_id) ? placePath(it.location_id) : "")
-      : IV.layout === "categories" ? (it) => it.category
+      : IV.layout === "categories" ? (it) => classCategory(it)
       : (it) => (/[a-z]/i.test(it.name[0] || "") ? it.name[0].toUpperCase() : "#");
     for (const it of shown) {
       const k = key(it);
@@ -218,7 +218,8 @@ function renderInventory(el) {
     html += shown.map((it) => itemRow(it, true)).join("");
   } else {
     keys.forEach((k, i) => {
-      html += `<h2 class="group" id="ivg-${i}">${h(groupName(k))}</h2>` + groups.get(k).map((it) => itemRow(it, IV.layout !== "places")).join("");
+      html += `<h2 class="group" id="ivg-${i}">${h(groupName(k))}</h2>` + (IV.layout === "categories"
+        ? classGroupedRows(groups.get(k)) : groups.get(k).map((it) => itemRow(it, IV.layout !== "places")).join(""));
     });
   }
   el.innerHTML = html;
@@ -274,14 +275,41 @@ function shownItems(inv, items) {
     (!q || q([it.name, it.brand, it.category, it.store, classOf(it)?.name || "", ...it.codes, ...it.tags, placePath(it.location_id), it.lent_to || ""])));
 }
 
-function itemRow(it, withPlace) {
+// By category, a class's products are together, under the class's category (its own, else its
+// first product's here), so its brands aren't scattered across categories.
+function classCategory(it) {
+  const cls = classOf(it);
+  if (!cls) return it.category;
+  return cls.category || classItems(it.inventory_id, cls).map((i) => i.category).filter(Boolean).sort(natural)[0] || "";
+}
+
+// A category's rows: each class's products together (placed by the class's name), under a line
+// for the class with their total; everything else by its own name.
+function classGroupedRows(items) {
+  const sortName = (it) => classOf(it)?.name ?? it.name;
+  const sorted = [...items].sort((a, b) => natural(sortName(a), sortName(b)) || (classOf(a)?.id ?? 0) - (classOf(b)?.id ?? 0) || natural(a.name, b.name));
+  let html = "", open = null;
+  for (const it of sorted) {
+    const cls = classOf(it);
+    if (cls && cls !== open) {
+      const st = classStock(it.inventory_id, cls), low = classLow(it.inventory_id, cls), unit = shownUnit(cls.unit);
+      html += `<div class="iv-class-head${low ? " low" : ""}"><button type="button" class="link iv-class" data-class="${cls.id}" title="Open the class: any of its products will do">🧺 ${h(cls.name)}</button>
+        <span class="${low ? "iv-low" : "muted"} small">${fmtQty(classTotal(it.inventory_id, cls))}${unit ? ` ${h(unit)}` : ""} in all${st?.keep_at_least != null ? `${low ? ", low" : ""} (keep ${fmtQty(st.keep_at_least)})` : ""}</span></div>`;
+    }
+    open = cls;
+    html += itemRow(it, true, !!cls);
+  }
+  return html;
+}
+
+function itemRow(it, withPlace, inClass = false) {
   const pic = pictureOf(it);
   const meta = [
     withPlace && it.location_id ? `<span>${h(placePath(it.location_id))}</span>` : "",
     !withPlace && it.category && IV.layout !== "categories" ? `<span>${h(it.category)}</span>` : "",
     it.lent_to ? `<span class="iv-lent">Lent to ${h(it.lent_to)}${it.lent_on ? `, ${h(fmtDate(it.lent_on))}` : ""}</span>` : "",
     isLow(it) ? `<span class="iv-low">Low: keep ${fmtQty(it.keep_at_least)}</span>` : "",
-    classChip(it),
+    inClass ? "" : classChip(it),
     it.group_id ? sharedMeta(it, "item") : "",
     // (What it is, a tap away: its product's page, and its page at a shop.)
     it.product_id && productById(it.product_id) && !IV.selecting ? '<button type="button" class="link iv-product" title="Open the product: its picture, barcodes, ⚡ …">Product</button>' : "",
@@ -294,7 +322,7 @@ function itemRow(it, withPlace) {
         <button type="button" class="iv-plus" aria-label="One more">+</button></span>`
     : it.quantity !== 1 ? `<span class="iv-qty">× ${fmtQty(it.quantity)}</span>` : "";
   const chosen = IV.selecting && IV.sel.has(it.id);
-  return `<div class="iv-row${lowHere(it) ? " low" : ""}${chosen ? " chosen" : ""}" data-item="${it.id}">
+  return `<div class="iv-row${inClass ? " iv-in-class" : ""}${lowHere(it) ? " low" : ""}${chosen ? " chosen" : ""}" data-item="${it.id}">
     ${IV.selecting ? `<input type="checkbox" class="iv-check" ${chosen ? "checked" : ""} aria-label="Choose ${h(it.name)}">` : ""}
     ${pic ? `<img class="iv-thumb" src="${h(pic)}" alt="" loading="lazy">` : '<span class="iv-thumb"></span>'}
     <div class="row-body"><button type="button" class="link iv-open">${it.brand ? `<span class="iv-brand">${h(it.brand)}</span> ` : ""}${h(it.name)}</button>${meta ? `<div class="meta">${meta}</div>` : ""}</div>

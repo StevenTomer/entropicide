@@ -358,11 +358,37 @@ CREATE TABLE IF NOT EXISTS products (
     unit          TEXT NOT NULL DEFAULT '',
     used_up       INTEGER NOT NULL DEFAULT 1,
     critical      INTEGER NOT NULL DEFAULT 0,  -- ⚡: on the shopping list, it's in Focus too
+    -- its class (Baking soda, any brand), if it's one of several that are all as good
+    class_id      INTEGER REFERENCES product_classes(id) ON DELETE SET NULL,
     url           TEXT,
     image_blob_id INTEGER REFERENCES blobs(id),
     image_mime    TEXT,
     created_at    TEXT NOT NULL DEFAULT (datetime('now')),
     updated_at    TEXT NOT NULL DEFAULT (datetime('now'))
+);
+
+-- Product classes: products that are all as good as each other (any brand of baking soda).
+-- What's kept on hand is counted for the class as a whole: the total of its products' items in
+-- an inventory (worked out, not kept), against that inventory's minimum for it (class_stock).
+CREATE TABLE IF NOT EXISTS product_classes (
+    id         INTEGER PRIMARY KEY,
+    user_id    INTEGER NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+    name       TEXT NOT NULL,
+    category   TEXT NOT NULL DEFAULT '',
+    unit       TEXT NOT NULL DEFAULT 'each',
+    critical   INTEGER NOT NULL DEFAULT 0,
+    created_at TEXT NOT NULL DEFAULT (datetime('now')),
+    updated_at TEXT NOT NULL DEFAULT (datetime('now'))
+);
+
+-- A class's minimum in one inventory (the house and the cabin each keep their own), as an
+-- item's keep_at_least / restock_to are its own.
+CREATE TABLE IF NOT EXISTS class_stock (
+    class_id      INTEGER NOT NULL REFERENCES product_classes(id) ON DELETE CASCADE,
+    inventory_id  INTEGER NOT NULL REFERENCES inventories(id) ON DELETE CASCADE,
+    keep_at_least REAL,
+    restock_to    REAL,
+    PRIMARY KEY (class_id, inventory_id)
 );
 
 -- Shopping lists (the Shopping page): shared with a group as a whole, as a journal is. On one:
@@ -926,6 +952,10 @@ def migrate(conn):
     product_cols = {r["name"] for r in conn.execute("PRAGMA table_info(products)")}
     if product_cols and "critical" not in product_cols:
         conn.execute("ALTER TABLE products ADD COLUMN critical INTEGER NOT NULL DEFAULT 0")
+    if product_cols and "class_id" not in product_cols:
+        conn.execute("ALTER TABLE products ADD COLUMN class_id INTEGER REFERENCES product_classes(id) ON DELETE SET NULL")
+    if product_cols:
+        conn.execute("CREATE INDEX IF NOT EXISTS products_class ON products(class_id)")
     inv_cols = {r["name"] for r in conn.execute("PRAGMA table_info(inventories)")}
     if inv_cols and "shopping_list_id" not in inv_cols:
         conn.execute("ALTER TABLE inventories ADD COLUMN shopping_list_id INTEGER REFERENCES shopping_lists(id) ON DELETE SET NULL")

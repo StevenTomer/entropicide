@@ -38,6 +38,15 @@ function shoppingRows(listId = null) {
     rows.push({ key: `low:${it.id}`, kind: "low", item: it, name: it.name, brand: it.brand, unit: it.unit,
       category: it.category, image: pictureOf(it), critical: !!p?.critical, need, inv, url: p?.url || it.url || "" });
   }
+  // A class (any brand of baking soda) low in an inventory: one row for it, never its brands.
+  for (const { cls, inv: invId, total, stock } of lowClasses()) {
+    const inv = inventoryById(invId);
+    if (!inv || (listId !== null && shoppingListFor(inv) !== listId)) continue;
+    const last = classLast(invId, cls);
+    rows.push({ key: `class:${invId}:${cls.id}`, kind: "class", cls, total, stock, name: cls.name, brand: "", unit: cls.unit,
+      category: cls.category, image: last?.image || "", critical: !!cls.critical, inv, url: "",
+      need: Math.max((stock.restock_to ?? stock.keep_at_least) - total, 1) });
+  }
   for (const e of S.data.shopping_entries || []) {
     if (listId !== null && e.list_id !== listId) continue;
     const p = e.product;
@@ -49,7 +58,15 @@ function shoppingRows(listId = null) {
 }
 
 // The product a row is of (what's low, or a product added), if there is one.
-const shoppingProductId = (r) => (r.kind === "low" ? r.item.product_id : r.entry.product_id) || null;
+const shoppingProductId = (r) => (r.kind === "low" ? r.item.product_id : r.kind === "class" ? null : r.entry.product_id) || null;
+
+// A class's products, the one last counted (in or out) in an inventory first: likeliest
+// to be the one bought again.
+function classByLast(invId, cls) {
+  const when = (p) => (S.data.items || []).filter((i) => i.product_id === p.id && i.inventory_id === invId).map((i) => i.updated_at || "").sort().pop() || "";
+  return classMembers(cls).sort((a, b) => when(b).localeCompare(when(a)) || natural(fullName(a), fullName(b)));
+}
+const classLast = (invId, cls) => classByLast(invId, cls)[0] || null;
 
 const shoppingCount = () => shoppingRows().length;
 const shoppingCritical = () => shoppingRows().filter((r) => r.critical);
@@ -59,6 +76,7 @@ function shoppingRow(r) {
   const meta = [
     r.brand ? `<span class="iv-brand">${h(r.brand)}</span>` : "",
     r.kind === "low" ? `<span class="iv-low">Low: ${fmtQty(r.item.quantity)} left, keep ${fmtQty(r.item.keep_at_least)}</span>` : "",
+    r.kind === "class" ? `<span>🧺 any brand</span><span class="iv-low">Low: ${fmtQty(r.total)} left, keep ${fmtQty(r.stock.keep_at_least)}</span>` : "",
     r.need ? `<span>Get ${fmtQty(r.need)}${unit ? ` ${h(unit)}` : ""}</span>` : "",
     r.inv ? `<span>for ${h(r.inv.name)}</span>` : r.kind === "entry" && !r.entry.product_id ? '<span class="muted">one-off</span>' : "",
     // (Its page at a shop, to order it or check the price there.)
@@ -67,7 +85,9 @@ function shoppingRow(r) {
   return `<div class="sh-row${r.critical ? " critical" : ""}" data-sh="${r.key}">
     <input type="checkbox" class="sh-tick" aria-label="Got it: ${h(r.name)}" title="Got it">
     ${r.image ? `<img class="iv-thumb" src="${h(r.image)}" alt="" loading="lazy">` : '<span class="iv-thumb"></span>'}
-    <div class="row-body">${shoppingProductId(r)
+    <div class="row-body">${r.kind === "class"
+      ? `<button type="button" class="link sh-name sh-open-class" title="Open the class: its products, and how many to keep">${h(r.name)}</button>`
+      : shoppingProductId(r)
       ? `<button type="button" class="link sh-name sh-open" title="Open the product">${h(r.name)}</button>`
       : `<span class="sh-name">${h(r.name)}</span>`}${meta ? `<div class="meta">${meta}</div>` : ""}</div>
     <button type="button" class="sh-crit${r.critical ? " on" : ""}" title="${r.critical ? "Critical: in Focus too (tap: not critical)" : "Make it critical: in Focus too"}"
@@ -169,6 +189,8 @@ async function addProductToShopping(p, quantity = null) {
   if (shoppingRows(currentShoppingList().id).some((r) => (r.kind === "entry" && r.entry.product_id === p.id) || (r.kind === "low" && r.item.product_id === p.id))) {
     return toast(`${p.name} is on the list already.`);
   }
+  const asClass = p.class_id && shoppingRows(currentShoppingList().id).find((r) => r.kind === "class" && r.cls.id === p.class_id);
+  if (asClass) return toast(`${asClass.name} is on the list already (any brand will do).`);
   await addToShopping({ product_id: p.id, inventory_id: inv, quantity });
   toast(`${p.name}: on the list, for ${inventoryById(inv)?.name || "an inventory"}.`);
 }
@@ -189,6 +211,7 @@ async function gotShopping(key) {
     render();
     return toast(`Got ${e.name}.`, () => addToShopping({ name: e.name, quantity: e.quantity, critical: e.critical }));
   }
+  if (r.kind === "class") return gotClass(r);
   const got = prompt(`How many ${unit ? unit + " of " : ""}“${r.name}” did you get?`, fmtQty(r.need || 1));
   const n = Number(got);
   if (got === null || !(n > 0)) return render();
@@ -209,10 +232,74 @@ async function gotShopping(key) {
   toast(`Got ${fmtQty(n)}${unit ? ` ${unit}` : ""}: ${r.name} counted in.`);
 }
 
+// Got some of a class: which of its products, and how many (counted into that one's item in the
+// inventory, made there if it's new).
+async function gotClass(r) {
+  const picked = await pickClassProduct(r);
+  if (!picked) return render();
+  const { product, n } = picked, invId = r.inv.id;
+  // (Where the class's others are kept here, else the place last used in this inventory.)
+  const place = classItems(invId, r.cls).find((i) => i.location_id)?.location_id || Number(load(`inventoryPlace${invId}`, "")) || null;
+  const res = await api("POST", "/items/count", { inventory_id: invId, product_id: product.id, delta: n, location_id: place });
+  if (!res?.item) return render();
+  await refresh();
+  toast(`Got ${fmtQty(n)}: ${fullName(product)} counted in (${r.cls.name}).`);
+}
+
+// "Which one did you get?": the class's products (the one last counted first), or scan it; and
+// how many. { product, n }, or null if closed.
+function pickClassProduct(r) {
+  let dlg = $("#class-got-dialog");
+  if (!dlg) {
+    dlg = document.createElement("dialog");
+    dlg.id = "class-got-dialog";
+    dlg.className = "iv-wizard";
+    document.body.append(dlg);
+  }
+  const members = classByLast(r.inv.id, r.cls), unit = shownUnit(r.cls.unit);
+  dlg.innerHTML = `<form method="dialog" class="dlg-head"><h2>Got 🧺 ${h(r.name)}</h2><button class="icon" aria-label="Close">✕</button></form>
+    <label>How many${unit ? ` (${h(unit)})` : ""} <input type="number" class="cg-n" min="0" step="any" inputmode="decimal" value="${fmtQty(r.need || 1)}"></label>
+    <p class="small">Which one did you get?</p>
+    <ul class="plain pr-list">${members.map((p) => `<li><button type="button" class="pr-open cg-pick" data-product="${p.id}">
+      ${p.image ? `<img src="${h(p.image)}" alt="" loading="lazy">` : "<span></span>"}
+      <span class="pr-name">${h(fullName(p))}${p.size ? ` <span class="muted small">${h(p.size)}</span>` : ""}</span></button></li>`).join("")
+      || '<li class="muted small">It has no products yet: scan one, or add some in Inventory → Products.</li>'}</ul>
+    <p><button type="button" class="cg-scan">📷 Scan it</button></p>`;
+  return new Promise((resolve) => {
+    let result = null;
+    const n = () => Number($(".cg-n", dlg).value);
+    const take = (product) => {
+      if (!(n() > 0)) return toast("How many is more than none.");
+      result = { product, n: n() };
+      dlg.close();
+    };
+    dlg.onclick = async (e) => {
+      const b = e.target.closest("button");
+      if (b?.classList.contains("cg-pick")) return take(productById(Number(b.dataset.product)));
+      if (!b?.classList.contains("cg-scan")) return;
+      const code = await scanOne(`A barcode of ${r.name}`);
+      if (!code) return;
+      const p = (S.data.products || []).find((x) => x.codes.includes(code));
+      if (!p) return toast("No product has that barcode: add it in Inventory first (Products, or ＋ Add), and put it in the class.");
+      if (p.class_id === r.cls.id) return take(p);
+      if (!confirm(`${fullName(p)} isn't in ${r.name}. Put it in, and count it?`)) return;
+      const joined = await api("PATCH", `/products/${p.id}`, { class_id: r.cls.id });
+      if (joined) { replaceProduct(joined); take(joined); }
+    };
+    dlg.addEventListener("close", () => { dlg.onclick = null; resolve(result); }, { once: true });
+    dlg.showModal();
+  });
+}
+
 // ⚡ on or off: a product's (what's low, or a product on the list), or a one-off's.
 async function toggleCritical(key) {
   const r = shoppingRows().find((x) => x.key === key);
   if (!r) return;
+  if (r.kind === "class") {
+    const c = await api("PATCH", `/classes/${r.cls.id}`, { critical: !r.critical });
+    if (c) S.data.product_classes = S.data.product_classes.map((x) => (x.id === c.id ? c : x));
+    return render();
+  }
   const productId = r.kind === "low" ? r.item.product_id : r.entry.product_id;
   if (productId) {
     const p = await api("PATCH", `/products/${productId}`, { critical: !r.critical });
@@ -243,7 +330,7 @@ function bindShopping() {
     const row = e.target.closest(".sh-row");
     if (row && e.target.matches(".sh-tick")) { e.preventDefault(); return gotShopping(row.dataset.sh); }
     // (A product's picture opens it, as its name does.)
-    if (row && e.target.matches(".iv-thumb")) { const open = $(".sh-open", row); if (open) return open.click(); }
+    if (row && e.target.matches(".iv-thumb")) { const open = $(".sh-open, .sh-open-class", row); if (open) return open.click(); }
     const b = e.target.closest("button");
     if (!b) return;
     if (b.classList.contains("sh-go")) return setView("shopping");
@@ -251,6 +338,10 @@ function bindShopping() {
       const r = shoppingRows().find((x) => x.key === row.dataset.sh), id = r && shoppingProductId(r);
       if (!productById(id)) return toast("That product is someone else's, in an inventory you don't see.");
       return openProduct(id, r.inv || currentInventory());
+    }
+    if (row && b.classList.contains("sh-open-class")) {
+      const r = shoppingRows().find((x) => x.key === row.dataset.sh);
+      return r && openClass(r.cls.id, r.inv);
     }
     if (row && b.classList.contains("sh-crit")) return toggleCritical(row.dataset.sh);
     if (row && b.classList.contains("sh-del")) {

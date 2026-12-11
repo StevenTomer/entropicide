@@ -1764,7 +1764,14 @@ def inventory_data(uid):
         inv["shopping_list"] = inv["shopping_list_id"] or (first and first[0])
     list_ids = [x["id"] for x in lists] or [0]
     entries = conn.execute(f"SELECT * FROM shopping_entries WHERE list_id IN ({marks_for(list_ids)}) ORDER BY id", list_ids).fetchall()
+    # Product classes: g.user's own, and those of the products they see.
+    class_ids = list({p["class_id"] for p in products if p["class_id"]}) or [0]
+    classes = conn.execute(f"SELECT * FROM product_classes WHERE user_id = ? OR id IN ({marks_for(class_ids)}) "
+                           "ORDER BY name COLLATE NOCASE, id", (uid, *class_ids)).fetchall()
     return {"inventories": invs,
+            "product_classes": classes_json(classes),
+            "class_stock": [dict(r) for r in conn.execute(
+                f"SELECT * FROM class_stock WHERE inventory_id IN ({marks})", ids)],
             "shopping_lists": lists,
             "shopping_entries": shopping_json(entries),
             "locations": [dict(r) for r in conn.execute(
@@ -2016,6 +2023,8 @@ def write_product(data, row=None):
                          (*fields.values(), product_id))
     if isinstance(data.get("codes"), list):
         set_product_codes(product_id, data["codes"])
+    if "class_id" in data:
+        join_class(product_id, data["class_id"])
     if data.get("image_lookup"):
         picture_from_lookup(product_id, str(data["image_lookup"]))
     elif "image" in data and data["image"] is None:
@@ -2023,6 +2032,146 @@ def write_product(data, row=None):
     if row is not None and any(k in fields for k in PRODUCT_COPIED):
         sync_product(product_id)
     return product_id
+
+
+# Product classes: products all as good as each other (any brand of baking soda), kept on hand
+# as one: each inventory's minimum for the class (class_stock) is held against the total of its
+# products' items there. The total, and so what's low, is worked out in the browser.
+
+def class_fields(data):
+    out = {}
+    for key, value in data.items():
+        if key == "name":
+            value = str(value or "").strip()[:500]
+            if not value:
+                raise ValueError("Give the class a name.")
+            out[key] = value
+        elif key == "category":
+            out[key] = str(value or "").strip()[:200]
+        elif key == "unit":
+            out[key] = str(value or "").strip()[:40] or "each"
+        elif key == "critical":
+            out[key] = 1 if value else 0
+    return out
+
+
+def product_class(class_id, change=False):
+    """A class g.user may see (theirs, or one of a product in an inventory they see), and,
+    change, may change (theirs, or of a product in an inventory they may change); else 404 or 403."""
+    conn = db.get_db()
+    row = conn.execute("SELECT * FROM product_classes WHERE id = ?", (class_id,)).fetchone()
+    if row is None:
+        abort(404)
+    if row["user_id"] == g.user["id"]:
+        return row
+    invs = conn.execute(f"SELECT * FROM inventories WHERE {MINE} AND id IN (SELECT inventory_id FROM items WHERE "
+                        "product_id IN (SELECT id FROM products WHERE class_id = ?))",
+                        (g.user["id"], g.user["id"], class_id)).fetchall()
+    if not invs:
+        abort(404)
+    if change and not any(may_change(i) for i in invs):
+        abort(403)
+    return row
+
+
+def classes_json(rows):
+    return [dict(r) | {"critical": bool(r["critical"])} for r in rows]
+
+
+def join_class(product_id, class_id):
+    """Puts a product in a class (None: in none). Its items' own minimums become the class's
+    in their inventories (where the class hasn't one yet), so nothing stops being watched: in a
+    class, only the class's minimum counts. Not committed."""
+    conn = db.get_db()
+    owner = conn.execute("SELECT user_id FROM products WHERE id = ?", (product_id,)).fetchone()[0]
+    if class_id in (None, ""):
+        conn.execute("UPDATE products SET class_id = NULL, updated_at = datetime('now') WHERE id = ?", (product_id,))
+        return
+    cls = product_class(int(class_id), change=True)
+    if cls["user_id"] != owner:
+        raise ValueError("A product goes only in a class of its own maker's.")
+    conn.execute("UPDATE products SET class_id = ?, updated_at = datetime('now') WHERE id = ?", (cls["id"], product_id))
+    for it in conn.execute("SELECT * FROM items WHERE product_id = ? AND deleted_at IS NULL", (product_id,)).fetchall():
+        if it["keep_at_least"] is None and it["restock_to"] is None:
+            continue
+        conn.execute("INSERT OR IGNORE INTO class_stock (class_id, inventory_id, keep_at_least, restock_to) VALUES (?, ?, ?, ?)",
+                     (cls["id"], it["inventory_id"], it["keep_at_least"], it["restock_to"]))
+        conn.execute("UPDATE items SET keep_at_least = NULL, restock_to = NULL WHERE id = ?", (it["id"],))
+
+
+@app.post("/api/classes")
+@login_required
+def create_class():
+    """A new class of g.user's, with "products" (ids) put in it."""
+    data, conn = body(), db.get_db()
+    try:
+        fields = class_fields(data)
+        if not fields.get("name"):
+            raise ValueError("Give the class a name.")
+        class_id = conn.execute(
+            f"INSERT INTO product_classes (user_id, {', '.join(fields)}) VALUES (?, {', '.join('?' * len(fields))})",
+            (g.user["id"], *fields.values())).lastrowid
+        for pid in data.get("products") or []:
+            join_class(product(int(pid), change=True)["id"], class_id)
+    except (ValueError, TypeError) as e:
+        conn.rollback()
+        return bad(str(e))
+    conn.commit()
+    return jsonify(classes_json([product_class(class_id)])[0]), 201
+
+
+@app.patch("/api/classes/<int:class_id>")
+@login_required
+def update_class(class_id):
+    product_class(class_id, change=True)
+    conn = db.get_db()
+    try:
+        fields = class_fields(body())
+    except (ValueError, TypeError) as e:
+        return bad(str(e))
+    if fields:
+        conn.execute(f"UPDATE product_classes SET {', '.join(f'{k} = ?' for k in fields)}, updated_at = datetime('now') WHERE id = ?",
+                     (*fields.values(), class_id))
+        conn.commit()
+    return jsonify(classes_json([product_class(class_id)])[0])
+
+
+@app.delete("/api/classes/<int:class_id>")
+@login_required
+def delete_class(class_id):
+    """The class goes (and its minimums); its products stay, in no class."""
+    row, conn = product_class(class_id), db.get_db()
+    if row["user_id"] != g.user["id"]:
+        abort(403)
+    conn.execute("UPDATE products SET class_id = NULL WHERE class_id = ?", (class_id,))
+    conn.execute("DELETE FROM product_classes WHERE id = ?", (class_id,))
+    conn.commit()
+    return jsonify(ok=True)
+
+
+@app.put("/api/classes/<int:class_id>/stock")
+@login_required
+def set_class_stock(class_id):
+    """A class's minimum in an inventory: {inventory_id, keep_at_least, restock_to} (both empty:
+    none). Whoever may change the inventory may change it."""
+    data, conn = body(), db.get_db()
+    product_class(class_id)
+    try:
+        inv = owned("inventories", int(data.get("inventory_id") or 0))
+    except (ValueError, TypeError):
+        return bad("Say which inventory.")
+    try:
+        nums = item_fields({k: data.get(k) for k in ("keep_at_least", "restock_to")})
+    except ValueError:
+        return bad("How many to keep is a number, from 0 up.")
+    if nums["keep_at_least"] is None and nums["restock_to"] is None:
+        conn.execute("DELETE FROM class_stock WHERE class_id = ? AND inventory_id = ?", (class_id, inv["id"]))
+    else:
+        conn.execute("INSERT INTO class_stock (class_id, inventory_id, keep_at_least, restock_to) VALUES (?, ?, ?, ?) "
+                     "ON CONFLICT (class_id, inventory_id) DO UPDATE SET keep_at_least = excluded.keep_at_least, "
+                     "restock_to = excluded.restock_to", (class_id, inv["id"], nums["keep_at_least"], nums["restock_to"]))
+    conn.commit()
+    return jsonify(class_id=class_id, inventory_id=inv["id"], **nums)
 
 
 def check_location(inventory_id, location_id):
@@ -5714,6 +5863,9 @@ def export_data():
             "inventories": inventories,
             "items": items,
             "products": products,
+            "product_classes": rows("SELECT id, name, category, unit, critical, created_at FROM product_classes WHERE user_id = ? ORDER BY id"),
+            "class_stock": rows("SELECT s.* FROM class_stock s JOIN product_classes c ON c.id = s.class_id WHERE c.user_id = ? "
+                                "ORDER BY s.class_id, s.inventory_id"),
         }, indent=1, default=str))
         out = io.StringIO()
         w = csv.writer(out)

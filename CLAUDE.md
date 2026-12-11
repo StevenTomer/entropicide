@@ -110,7 +110,11 @@ venv/bin/python manage.py create-user me --admin      # uses ./data/entropicide.
 - **Inventory: products vs items.** A product (`products`, `product_codes`; one catalog per user)
   is what a thing is; an item (document kind `item`) is a product in one inventory, at most one
   per inventory. The item's name, brand, unit, used_up and url are *copies* of its product's, kept
-  in step by `sync_product`, so search and the trash work from the item alone.
+  in step by `sync_product`, so search and the trash work from the item alone. A product may be in
+  a **class** (`product_classes`, `products.class_id`: any brand of baking soda): then its item's own
+  minimum is ignored, and the class's for that inventory (`class_stock`) is held against the total
+  of its products' items there, worked out in the browser (inventory.js `classLow`, `lowClasses`;
+  shopping.js class rows). `join_class` moves a joining product's minimums to the class.
   Barcode lookups (`look_up`) use Open Food Facts, UPCitemdb, and Walmart product pages, found
   through Serper with the user's key, or a pasted link. Walmart's search page refuses programs;
   don't try to get past that. A lookup's picture is fetched only by a server-side token

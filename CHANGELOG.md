@@ -5,6 +5,10 @@ Settings → Troubleshooting.
 
 ## Unreleased
 
+- **Product classes, for when any brand will do:** put the brands of baking soda in a class
+  “Baking soda” and they're counted together, against one *Keep at least* (for each inventory).
+  When there are too few, the class goes on the shopping list, not a brand; scanning any of its
+  brands counts toward it. Make one from a product's page (Class) or Products (+ New class).
 - **Inventory's line of places folds away:** tap 📍 above it; on a phone it starts folded, showing
   just the place chosen.
 - **Folders of links on the toolbar:** star a folder in Links and it's a menu on the toolbar of

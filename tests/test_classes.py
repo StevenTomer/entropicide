@@ -1,0 +1,97 @@
+"""Product classes: products all as good as each other (any brand of baking soda), kept on hand
+as one, against each inventory's minimum for the class."""
+import io
+import json
+import sqlite3
+import zipfile
+
+import db
+from conftest import H, legacy_db, rows
+
+
+def count(client, inv, **c):
+    return client.post("/api/items/count", json={"inventory_id": inv, **c}, headers=H)
+
+
+def data(client):
+    return client.get("/api/data").get_json()
+
+
+def test_a_class_of_brands(app, user_client):
+    ann = user_client("ann")
+    inv = ann.post("/api/inventories", json={"name": "Pantry"}, headers=H).get_json()["id"]
+    arm = count(ann, inv, code="111", delta=1, name="Baking soda", brand="Arm & Hammer").get_json()["item"]
+    store = count(ann, inv, code="222", delta=2, name="Baking soda", brand="Great Value").get_json()["item"]
+    # Arm & Hammer was kept at 2 by itself; in the class, that's the class's minimum here.
+    ann.patch(f"/api/items/{arm['id']}", json={"keep_at_least": 2, "restock_to": 3}, headers=H)
+    c = ann.post("/api/classes", json={"name": "Baking soda", "unit": "boxes", "products": [arm["product_id"]]}, headers=H)
+    assert c.status_code == 201
+    cls = c.get_json()
+    assert (cls["name"], cls["unit"], cls["critical"]) == ("Baking soda", "boxes", False)
+    d = data(ann)
+    assert d["class_stock"] == [{"class_id": cls["id"], "inventory_id": inv, "keep_at_least": 2, "restock_to": 3}]
+    assert {i["brand"]: i["keep_at_least"] for i in d["items"]} == {"Arm & Hammer": None, "Great Value": None}
+    # The store brand joins from its own side (and leaves again).
+    assert ann.patch(f"/api/products/{store['product_id']}", json={"class_id": cls["id"]}, headers=H).get_json()["class_id"] == cls["id"]
+    assert sorted(p["class_id"] for p in data(ann)["products"]) == [cls["id"]] * 2
+    ann.patch(f"/api/products/{store['product_id']}", json={"class_id": None}, headers=H)
+    assert sorted(str(p["class_id"]) for p in data(ann)["products"]) == [str(cls["id"]), "None"]
+    # The minimum, changed and cleared.
+    r = ann.put(f"/api/classes/{cls['id']}/stock", json={"inventory_id": inv, "keep_at_least": 4, "restock_to": ""}, headers=H)
+    assert r.get_json() == {"class_id": cls["id"], "inventory_id": inv, "keep_at_least": 4, "restock_to": None}
+    assert ann.put(f"/api/classes/{cls['id']}/stock", json={"inventory_id": inv, "keep_at_least": -1}, headers=H).status_code == 400
+    ann.put(f"/api/classes/{cls['id']}/stock", json={"inventory_id": inv, "keep_at_least": None, "restock_to": None}, headers=H)
+    assert data(ann)["class_stock"] == []
+    # Renamed, made critical; deleted, its products stay, in no class.
+    assert ann.patch(f"/api/classes/{cls['id']}", json={"name": "Bicarb", "critical": True}, headers=H).get_json()["critical"]
+    assert ann.patch(f"/api/classes/{cls['id']}", json={"name": " "}, headers=H).status_code == 400
+    ann.put(f"/api/classes/{cls['id']}/stock", json={"inventory_id": inv, "keep_at_least": 1}, headers=H)
+    assert ann.delete(f"/api/classes/{cls['id']}", headers=H).status_code == 200
+    d = data(ann)
+    assert d["product_classes"] == [] and d["class_stock"] == [] and all(p["class_id"] is None for p in d["products"])
+    assert rows(app, "SELECT COUNT(*) AS n FROM products") == [{"n": 2}]
+
+
+def test_classes_are_their_makers(app, user_client):
+    ann, bob, cat = (user_client(n) for n in ("ann", "bob", "cat"))
+    gid = ann.post("/api/groups", json={"name": "Family"}, headers=H).get_json()["groups"][0]["id"]
+    for who, role in (("bob", "editor"), ("cat", "viewer")):
+        ann.post(f"/api/groups/{gid}/invites", json={"username": who, "role": role}, headers=H)
+    for c in (bob, cat):
+        c.post(f"/api/invites/{c.get('/api/groups').get_json()['invites'][0]['id']}/accept", headers=H)
+    inv = ann.post("/api/inventories", json={"name": "Pantry", "group_id": gid}, headers=H).get_json()["id"]
+    ann.patch(f"/api/inventories/{inv}", json={"group_id": gid}, headers=H)
+    soy = count(ann, inv, code="333", delta=1, name="Soy sauce").get_json()["item"]
+    cls = ann.post("/api/classes", json={"name": "Soy sauce", "products": [soy["product_id"]]}, headers=H).get_json()
+    lone = ann.post("/api/classes", json={"name": "Not in there"}, headers=H).get_json()
+    # Bob and Cat see the class of what's in the pantry (not Ann's other one).
+    assert [c["name"] for c in data(bob)["product_classes"]] == ["Soy sauce"]
+    # Bob may set the pantry's minimum, Cat may not; nobody else's class is reachable.
+    assert bob.put(f"/api/classes/{cls['id']}/stock", json={"inventory_id": inv, "keep_at_least": 2}, headers=H).status_code == 200
+    assert cat.put(f"/api/classes/{cls['id']}/stock", json={"inventory_id": inv, "keep_at_least": 3}, headers=H).status_code == 403
+    assert bob.patch(f"/api/classes/{lone['id']}", json={"name": "Mine"}, headers=H).status_code == 404
+    assert bob.delete(f"/api/classes/{cls['id']}", headers=H).status_code == 403
+    # Bob's own product can't go in Ann's class.
+    mine = bob.post("/api/products", json={"name": "Tamari"}, headers=H).get_json()
+    assert bob.patch(f"/api/products/{mine['id']}", json={"class_id": cls["id"]}, headers=H).status_code == 400
+
+
+def test_export_and_upgrade(app, user_client, tmp_path):
+    ann = user_client("ann")
+    inv = ann.post("/api/inventories", json={"name": "Pantry"}, headers=H).get_json()["id"]
+    p = count(ann, inv, code="111", delta=1, name="Baking soda").get_json()["item"]["product_id"]
+    cls = ann.post("/api/classes", json={"name": "Baking soda", "products": [p]}, headers=H).get_json()
+    ann.put(f"/api/classes/{cls['id']}/stock", json={"inventory_id": inv, "keep_at_least": 2}, headers=H)
+    out = json.loads(zipfile.ZipFile(io.BytesIO(ann.get("/api/export").get_data())).read("data.json"))
+    assert [c["name"] for c in out["product_classes"]] == ["Baking soda"]
+    assert out["class_stock"][0]["keep_at_least"] == 2 and out["products"][0]["class_id"] == cls["id"]
+    # A database from before classes (its products without class_id) gains the column.
+    path = str(tmp_path / "old.db")
+    legacy_db(path, """CREATE TABLE products (id INTEGER PRIMARY KEY, user_id INTEGER NOT NULL, name TEXT NOT NULL,
+        brand TEXT NOT NULL DEFAULT '', size TEXT NOT NULL DEFAULT '', category TEXT NOT NULL DEFAULT '',
+        unit TEXT NOT NULL DEFAULT '', used_up INTEGER NOT NULL DEFAULT 1, critical INTEGER NOT NULL DEFAULT 0,
+        url TEXT, image_blob_id INTEGER, image_mime TEXT, created_at TEXT, updated_at TEXT);""")
+    db.init_db(path)
+    conn = sqlite3.connect(path)
+    assert "class_id" in {r[1] for r in conn.execute("PRAGMA table_info(products)")}
+    assert conn.execute("PRAGMA integrity_check").fetchone()[0] == "ok"

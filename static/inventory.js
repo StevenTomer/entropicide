@@ -42,7 +42,36 @@ const locationById = (id) => (S.data.locations || []).find((l) => l.id === id);
 const currentInventory = () => inventoryById(IV.inv) || (S.data.inventories || [])[0] || null;
 const invItems = (inv) => (S.data.items || []).filter((i) => i.inventory_id === inv.id);
 const itemHere = (inv, productId) => invItems(inv).find((i) => i.product_id === productId);
-const isLow = (it) => it.used_up && it.keep_at_least != null && it.quantity < it.keep_at_least;
+// Low: below its minimum. A product in a class has none of its own: the class is what's low.
+const isLow = (it) => it.used_up && !classOf(it) && it.keep_at_least != null && it.quantity < it.keep_at_least;
+// Product classes (any brand of baking soda): kept on hand as one. In an inventory, a class's
+// total is its products' items there, held against that inventory's minimum for it
+// (S.data.class_stock). Counting a product counts toward its class; nothing else changes.
+const classById = (id) => (S.data.product_classes || []).find((c) => c.id === id);
+const classOf = (it) => {
+  const p = it.product_id && productById(it.product_id);
+  return (p?.class_id && classById(p.class_id)) || null;
+};
+const classMembers = (cls) => (S.data.products || []).filter((p) => p.class_id === cls.id);
+const classItems = (invId, cls) => (S.data.items || []).filter((i) => i.inventory_id === invId && classOf(i)?.id === cls.id);
+const classTotal = (invId, cls) => classItems(invId, cls).reduce((n, i) => n + i.quantity, 0);
+const classStock = (invId, cls) => (S.data.class_stock || []).find((x) => x.class_id === cls.id && x.inventory_id === invId) || null;
+function classLow(invId, cls) {
+  const st = classStock(invId, cls);
+  return !!st && st.keep_at_least != null && classTotal(invId, cls) < st.keep_at_least;
+}
+// The classes low in an inventory (or in any): [{ cls, inv: id, total, stock }].
+function lowClasses(invId = null) {
+  return (S.data.class_stock || []).filter((st) => invId === null || st.inventory_id === invId).map((st) => {
+    const cls = classById(st.class_id);
+    return cls && classLow(st.inventory_id, cls) ? { cls, inv: st.inventory_id, total: classTotal(st.inventory_id, cls), stock: st } : null;
+  }).filter(Boolean);
+}
+// What's low (things, and classes): the number on Inventory in the sidebar.
+const lowCount = (invId = null) => (S.data.items || []).filter((i) => (invId === null || i.inventory_id === invId) && isLow(i)).length +
+  lowClasses(invId).length;
+// Low by itself, or one of a class that's low here (for the Low filter, and the row's colour).
+const lowHere = (it) => isLow(it) || (it.used_up && !!classOf(it) && classLow(it.inventory_id, classOf(it)));
 const fmtQty = (n) => (Number.isInteger(n) ? String(n) : String(Math.round(n * 100) / 100));
 const shownUnit = (unit) => (unit && unit !== "each" ? unit : "");  // ("3", not "3 each")
 const qtyText = (it) => `${fmtQty(it.quantity)}${shownUnit(it.unit) ? ` ${it.unit}` : ""}`;
@@ -126,7 +155,7 @@ function renderInventory(el) {
   IV.inv = inv.id;
   const items = invItems(inv);
   const mine = inv.user_id == null || inv.user_id === S.data.user.id;
-  const low = items.filter(isLow).length, lent = items.filter((i) => i.lent_to).length;
+  const low = lowCount(inv.id), lent = items.filter((i) => i.lent_to).length;
   // (Low is for things used up, Kept and Lent for things kept: each only where there are such.)
   const usesUp = inv.kind !== "home" || items.some((i) => i.used_up), keeps = inv.kind === "home" || items.some((i) => !i.used_up);
   if ((IV.filter === "low" && !usesUp) || (["kept", "lent"].includes(IV.filter) && !keeps)) IV.filter = "";
@@ -240,9 +269,9 @@ function shownItems(inv, items) {
   const q = wordsTest(S.search);
   const inPlace = IV.place && new Set([IV.place, ...(S.data.locations || []).filter((l) => placePath(l.id).startsWith(placePath(IV.place) + " ›")).map((l) => l.id)]);
   return items.filter((it) =>
-    (!IV.filter || (IV.filter === "low" ? isLow(it) : IV.filter === "kept" ? !it.used_up : !!it.lent_to)) &&
+    (!IV.filter || (IV.filter === "low" ? lowHere(it) : IV.filter === "kept" ? !it.used_up : !!it.lent_to)) &&
     (!inPlace || inPlace.has(it.location_id)) &&
-    (!q || q([it.name, it.brand, it.category, it.store, ...it.codes, ...it.tags, placePath(it.location_id), it.lent_to || ""])));
+    (!q || q([it.name, it.brand, it.category, it.store, classOf(it)?.name || "", ...it.codes, ...it.tags, placePath(it.location_id), it.lent_to || ""])));
 }
 
 function itemRow(it, withPlace) {
@@ -252,6 +281,7 @@ function itemRow(it, withPlace) {
     !withPlace && it.category && IV.layout !== "categories" ? `<span>${h(it.category)}</span>` : "",
     it.lent_to ? `<span class="iv-lent">Lent to ${h(it.lent_to)}${it.lent_on ? `, ${h(fmtDate(it.lent_on))}` : ""}</span>` : "",
     isLow(it) ? `<span class="iv-low">Low: keep ${fmtQty(it.keep_at_least)}</span>` : "",
+    classChip(it),
     it.group_id ? sharedMeta(it, "item") : "",
     // (What it is, a tap away: its product's page, and its page at a shop.)
     it.product_id && productById(it.product_id) && !IV.selecting ? '<button type="button" class="link iv-product" title="Open the product: its picture, barcodes, ⚡ …">Product</button>' : "",
@@ -264,12 +294,21 @@ function itemRow(it, withPlace) {
         <button type="button" class="iv-plus" aria-label="One more">+</button></span>`
     : it.quantity !== 1 ? `<span class="iv-qty">× ${fmtQty(it.quantity)}</span>` : "";
   const chosen = IV.selecting && IV.sel.has(it.id);
-  return `<div class="iv-row${isLow(it) ? " low" : ""}${chosen ? " chosen" : ""}" data-item="${it.id}">
+  return `<div class="iv-row${lowHere(it) ? " low" : ""}${chosen ? " chosen" : ""}" data-item="${it.id}">
     ${IV.selecting ? `<input type="checkbox" class="iv-check" ${chosen ? "checked" : ""} aria-label="Choose ${h(it.name)}">` : ""}
     ${pic ? `<img class="iv-thumb" src="${h(pic)}" alt="" loading="lazy">` : '<span class="iv-thumb"></span>'}
     <div class="row-body"><button type="button" class="link iv-open">${it.brand ? `<span class="iv-brand">${h(it.brand)}</span> ` : ""}${h(it.name)}</button>${meta ? `<div class="meta">${meta}</div>` : ""}</div>
     ${IV.selecting ? "" : count}
   </div>`;
+}
+
+// A class's line on one of its products' rows: how many of the class there are here in all.
+function classChip(it) {
+  const cls = classOf(it);
+  if (!cls || !it.used_up) return "";
+  const st = classStock(it.inventory_id, cls), low = classLow(it.inventory_id, cls), unit = shownUnit(cls.unit);
+  return `<button type="button" class="link iv-class${low ? " iv-low" : ""}" data-class="${cls.id}" title="Any of its products will do: they're counted together">🧺 ${h(cls.name)}:
+    ${fmtQty(classTotal(it.inventory_id, cls))}${unit ? ` ${h(unit)}` : ""} in all${st?.keep_at_least != null ? `${low ? ", low" : ""} (keep ${fmtQty(st.keep_at_least)})` : ""}</button>`;
 }
 
 function inventoryShareField(inv) {
@@ -300,9 +339,9 @@ function replaceProduct(p) {
 async function countIn(found, delta, extra = {}, { quiet = false, inv = currentInventory() } = {}) {
   const r = await api("POST", "/items/count", { inventory_id: inv.id, delta, ...found, ...extra });
   if (!r || r.unknown !== undefined || r.kept) return r;
-  const wasLow = isLow(itemById(r.item.id) || r.item);
+  const wasLow = lowCount();
   replaceItem(r.item);
-  if (wasLow !== isLow(r.item) || r.made) await refresh(); else renderList();  // (a "Buy …" task came or went)
+  if (wasLow !== lowCount() || r.made) await refresh(); else renderList();  // (what's low, so the sidebar and Shopping, changed)
   if (!quiet) toast(countSaid(r), r.made ? null : () => countIn({ item_id: r.item.id }, r.before - r.after));
   return r;
 }
@@ -1013,6 +1052,9 @@ function drawProductWizard() {
       <h3>It's</h3><div class="iv-chips" data-pick="used_up">
         <button type="button" class="cat-chip${s.used_up ? " on" : ""}" data-value="1">Used up, and bought again</button>
         <button type="button" class="cat-chip${s.used_up ? "" : " on"}" data-value="">Kept (a tool, a ladder)</button></div>
+      ${s.used_up && myClasses().length ? `<h3>Class <span class="muted small">(when any brand will do)</span></h3>
+        <div class="iv-chips" data-pick="class_id">${[["", "None"], ...classesLike(s.name).map((c) => [String(c.id), `🧺 ${c.name}`])].map(([id, label]) =>
+          `<button type="button" class="cat-chip${String(s.class_id || "") === id ? " on" : ""}" data-value="${id}">${h(label)}</button>`).join("")}</div>` : ""}
       <label class="check pw-critical-row"><input type="checkbox" class="pw-critical" ${s.critical ? "checked" : ""}>
         ⚡ Critical: when it's on the shopping list, it's in Focus too</label>
       ${s.back && inv && placeOptions(inv).length ? `<h3>Where it goes in ${h(inv.name)}</h3>
@@ -1106,7 +1148,7 @@ async function productWizardNext() {
   s.saving = true;
   try {
     let p = await api("POST", "/products", { name: s.name, brand: s.brand, size: s.size, category: s.category, unit: s.unit,
-      used_up: !!s.used_up, critical: !!s.critical, url: s.url, codes: s.code ? [s.code] : [], image_lookup: PW.photo ? undefined : s.image || undefined });
+      used_up: !!s.used_up, critical: !!s.critical, url: s.url, ...(s.used_up && s.class_id ? { class_id: Number(s.class_id) } : {}), codes: s.code ? [s.code] : [], image_lookup: PW.photo ? undefined : s.image || undefined });
     if (!p) return;
     if (PW.photo) p = (await uploadProductPicture(p.id, PW.photo)) || p;
     replaceProduct(p);
@@ -1280,7 +1322,13 @@ function openProducts() {
     const test = wordsTest(q);
     const all = (S.data.products || []).filter((p) => !test || test([fullName(p), p.category, ...p.codes]));
     const where = (p) => (S.data.items || []).filter((i) => i.product_id === p.id).map((i) => inventoryById(i.inventory_id)?.name).filter(Boolean);
-    $(".pr-list", dlg).innerHTML = all.map((p) => `<li><button type="button" class="pr-open" data-product="${p.id}">
+    $(".pr-class-list", dlg).innerHTML = (S.data.product_classes || []).filter((c) => !test || test([c.name, c.category])).map((c) => {
+      const n = classMembers(c).length;
+      return `<li><button type="button" class="pr-class" data-class="${c.id}"><span class="pr-class-icon" aria-hidden="true">🧺</span>
+        <span class="pr-name">${h(c.name)} <span class="muted small">${h([c.category, `${n} product${n === 1 ? "" : "s"}, any will do`].filter(Boolean).join(" · "))}</span></span>
+      </button></li>`;
+    }).join("");
+    $(".pr-products", dlg).innerHTML = all.map((p) => `<li><button type="button" class="pr-open" data-product="${p.id}">
         ${p.image ? `<img src="${h(p.image)}" alt="" loading="lazy">` : "<span></span>"}
         <span class="pr-name">${h(fullName(p))}${p.size ? ` <span class="muted small">${h(p.size)}</span>` : ""}
           <span class="muted small">${h([p.category, where(p).join(", ") || "in no inventory", p.codes.length ? `${p.codes.length} barcode${p.codes.length > 1 ? "s" : ""}` : "no barcode"].filter(Boolean).join(" · "))}</span></span>
@@ -1289,14 +1337,18 @@ function openProducts() {
   dlg.innerHTML = `<form method="dialog" class="dlg-head"><h2>Products</h2><button class="icon" aria-label="Close">✕</button></form>
     <p class="muted small">What things are: names, barcodes, pictures and links, for all your inventories. How many of each there are is in each inventory.</p>
     <div class="pw-row"><input class="pr-search" placeholder="Search products" aria-label="Search products">
-      <button type="button" class="primary pr-add">+ Add a product</button></div>
-    <ul class="plain pr-list"></ul>`;
+      <button type="button" class="primary pr-add">+ Add a product</button>
+      <button type="button" class="pr-new-class" title="Products that are all as good as each other (any brand of baking soda), counted together">+ New class</button></div>
+    <ul class="plain pr-list pr-class-list"></ul>
+    <ul class="plain pr-list pr-products"></ul>`;
   draw();
   dlg.oninput = (e) => { if (e.target.matches(".pr-search")) { q = e.target.value.trim().toLowerCase(); draw(); } };
   dlg.onclick = (e) => {
     const b = e.target.closest("button");
     if (b?.matches(".pr-add")) { dlg.close(); openProductWizard({}); }
     else if (b?.matches(".pr-open")) openProduct(Number(b.dataset.product), inv);
+    else if (b?.matches(".pr-class")) openClass(Number(b.dataset.class), inv);
+    else if (b?.matches(".pr-new-class")) newClass(null, inv);
   };
   dlg.addEventListener("close", () => { dlg.oninput = dlg.onclick = null; }, { once: true });
   if (!dlg.open) dlg.showModal();
@@ -1332,6 +1384,7 @@ function openProduct(id, inv = currentInventory()) {
     <h3>Category</h3>${pickChips("category", categoryList(inv), p.category, "Another category").replaceAll("data-w=", "data-f=")}
     <h3>Counted in</h3>${pickChips("unit", unitList(), p.unit, "Other unit").replaceAll("data-w=", "data-f=")}
     <label class="check"><input type="checkbox" data-f="used_up" ${p.used_up ? "checked" : ""}> Used up, and bought again (else it's kept)</label>
+    ${p.used_up ? `<h3>Class <span class="muted small">(when any brand will do)</span></h3>${classChips(p)}` : ""}
     <label class="check"><input type="checkbox" data-f="critical" ${p.critical ? "checked" : ""}> ⚡ Critical: when it's on the shopping list, it's in Focus too</label>
     <div class="ii-codes"><span>Barcodes</span> ${p.codes.map((c) => `<span class="ii-code"><code>${h(c)}</code><button type="button" class="link pd-code-view" data-code="${h(c)}"
       title="Show it as a barcode, to scan">View</button><button type="button" class="link pd-code-del" data-code="${h(c)}" aria-label="Remove">✕</button></span>`).join("") || '<span class="muted">none</span>'}
@@ -1343,7 +1396,7 @@ function openProduct(id, inv = currentInventory()) {
     if (!r) return;
     replaceProduct(r);
     // (Its items say what it says: fetch them again when that's changed.)
-    if (["name", "brand", "category", "unit", "used_up", "url"].some((k) => k in changes)) await refresh();
+    if (["name", "brand", "category", "unit", "used_up", "url", "class_id"].some((k) => k in changes)) await refresh();
     if (!("name" in changes || "brand" in changes || "size" in changes || "url" in changes) || "url" in changes) openProduct(id, inv);
   };
   dlg.onchange = async (e) => {
@@ -1355,6 +1408,9 @@ function openProduct(id, inv = currentInventory()) {
     const b = e.target.closest("button");
     if (!b) return;
     if (b.classList.contains("pd-code-view")) return showLarge(barcodeSvg(b.dataset.code), fullName(p));
+    if (b.dataset.classId !== undefined) return saveProduct({ class_id: b.dataset.classId ? Number(b.dataset.classId) : null });
+    if (b.classList.contains("pd-class-new")) return newClass(p, inv);
+    if (b.classList.contains("pd-class-open")) { dlg.close(); return openClass(p.class_id, inv); }
     const chips = b.closest("[data-pick]");
     if (chips && b.dataset.value !== undefined) return saveProduct({ [chips.dataset.pick]: b.dataset.value });
     if (b.classList.contains("pd-photo")) {
@@ -1387,6 +1443,130 @@ function openProduct(id, inv = currentInventory()) {
   if (!dlg.open) dlg.showModal();
 }
 const invItemsOf = (p) => (S.data.items || []).filter((i) => i.product_id === p.id);
+
+// ---- product classes ----
+// Products all as good as each other (any brand of baking soda), counted together: in each
+// inventory the class has a minimum of its own, and it's the class that goes on the shopping
+// list. A product joins one from its own page (Class) or the class's (+ Add a product).
+
+// The classes a product can be in (its maker's), as chips, and + New class.
+function classChips(p) {
+  const choices = [["", "None"], ...(S.data.product_classes || []).filter((c) => c.user_id === p.user_id).map((c) => [c.id, `🧺 ${c.name}`])];
+  return `<div class="iv-chips pd-classes">${choices.map(([id, label]) =>
+    `<button type="button" class="cat-chip${String(p.class_id ?? "") === String(id) ? " on" : ""}" data-class-id="${id}">${h(label)}</button>`).join("")}
+    <button type="button" class="link pd-class-new">+ New class…</button>
+    ${p.class_id && classById(p.class_id) ? '<button type="button" class="link pd-class-open">Open the class</button>' : ""}</div>`;
+}
+
+const myClasses = () => (S.data.product_classes || []).filter((c) => c.user_id === S.data.user.id);
+// My classes, those named like name first (Baking soda, for "Pure baking soda"): the likeliest.
+function classesLike(name) {
+  const like = (c) => (wordsTest(c.name)?.([name]) ? 0 : 1);
+  return myClasses().sort((a, b) => like(a) - like(b) || natural(a.name, b.name));
+}
+
+// A new class (with p in it, if given), then its page, which offers the products named like it.
+async function newClass(p, inv) {
+  const name = prompt("A class is products that are all as good as each other (any brand of baking soda): they're counted together.\n\nIts name:",
+    p ? p.name : "")?.trim();
+  if (!name) return;
+  const c = await api("POST", "/classes", { name, ...(p ? { category: p.category, unit: p.unit || "each", products: [p.id] } : {}) });
+  if (!c) return;
+  await refresh();
+  $("#product-dialog")?.open && $("#product-dialog").close();
+  openClass(c.id, inv);
+}
+
+// Products named like a class (all its words in theirs), not in a class yet: likely members.
+function classSuggestions(cls) {
+  const test = wordsTest(cls.name);
+  return test ? (S.data.products || []).filter((p) => !p.class_id && p.used_up && p.user_id === cls.user_id && test([p.name])) : [];
+}
+
+function openClass(id, inv = currentInventory()) {
+  const c = classById(id);
+  if (!c) return;
+  let dlg = $("#class-dialog");
+  if (!dlg) {
+    dlg = document.createElement("dialog");
+    dlg.id = "class-dialog";
+    dlg.className = "iv-wizard";
+    document.body.append(dlg);
+  }
+  const mine = c.user_id === S.data.user.id;
+  const members = classMembers(c).sort((a, b) => natural(fullName(a), fullName(b)));
+  const where = (p) => invItemsOf(p).map((i) => `${fmtQty(i.quantity)} in ${inventoryById(i.inventory_id)?.name || "an inventory"}`).join(", ");
+  const productLine = (p, button) => `<li class="cl-product">${p.image ? `<img src="${h(p.image)}" alt="" loading="lazy">` : "<span></span>"}
+    <span class="pr-name"><button type="button" class="link cl-open-product" data-product="${p.id}">${h(fullName(p))}</button>${p.size ? ` <span class="muted small">${h(p.size)}</span>` : ""}
+      <span class="muted small">${h(where(p) || "in no inventory")}</span></span>${button}</li>`;
+  // Where it's kept: the inventories with some of it, or a minimum for it (else every one but homes).
+  const invs = (S.data.inventories || []).filter((x) => classStock(x.id, c) || classItems(x.id, c).length);
+  const shownInvs = invs.length ? invs : (S.data.inventories || []).filter((x) => x.kind !== "home");
+  const unit = shownUnit(c.unit);
+  const suggested = classSuggestions(c);
+  dlg.dataset.class = id;
+  dlg.innerHTML = `<form method="dialog" class="dlg-head"><h2>🧺 ${h(c.name)}</h2><button class="icon" aria-label="Close">✕</button></form>
+    <p class="muted small">Any of these will do: they're counted together, and when there are fewer than you keep, it's the class
+      that goes on the shopping list, not a brand. Scan whichever you have.</p>
+    <label>Name <input data-c="name" value="${h(c.name)}" required></label>
+    <h3>How many to keep</h3>
+    ${shownInvs.map((x) => {
+      const st = classStock(x.id, c), low = classLow(x.id, c);
+      return `<div class="ii-class cl-stock" data-inv="${x.id}"><p class="small"><b>${h(x.name)}</b>: ${fmtQty(classTotal(x.id, c))}${unit ? ` ${h(unit)}` : ""} in all${low ? ' <span class="iv-low">Low</span>' : ""}</p>
+        <div class="two"><label>Keep at least <input type="number" data-cf="keep_at_least" min="0" step="any" value="${st?.keep_at_least ?? ""}" placeholder="none"></label>
+          <label>Buy back up to <input type="number" data-cf="restock_to" min="0" step="any" value="${st?.restock_to ?? ""}" placeholder="the minimum"></label></div></div>`;
+    }).join("") || '<p class="muted small">Start an inventory first.</p>'}
+    <h3>Its products</h3>
+    <ul class="plain pr-list cl-members">${members.map((p) => productLine(p, mine || p.user_id === S.data.user.id
+      ? `<button type="button" class="icon cl-remove" data-product="${p.id}" title="Take it out of the class" aria-label="Take it out of the class">✕</button>` : "")).join("")
+      || '<li class="muted small">None yet: add the brands that will do.</li>'}</ul>
+    ${suggested.length ? `<p class="small muted">These look like it:</p><ul class="plain pr-list">${suggested.map((p) =>
+      productLine(p, `<button type="button" class="link cl-add" data-product="${p.id}">+ Add</button>`)).join("")}</ul>` : ""}
+    <input class="cl-find" placeholder="+ Add a product: find it by name" aria-label="Add a product to the class">
+    <ul class="plain pr-list cl-found"></ul>
+    <h3>Category</h3>${pickChips("category", categoryList(inv), c.category, "Another category")}
+    <h3>Counted in</h3>${pickChips("unit", unitList(), c.unit, "Other unit")}
+    <label class="check"><input type="checkbox" data-c="critical" ${c.critical ? "checked" : ""}> ⚡ Critical: when it's on the shopping list, it's in Focus too</label>
+    <p class="ii-foot">${mine ? '<button type="button" class="danger cl-delete">Delete the class</button>' : ""}</p>`;
+  if (!mine) for (const x of dlg.querySelectorAll("[data-c], [data-pick] button, [data-pick] input, .cl-find")) x.disabled = true;
+  const saveClass = async (changes) => {
+    const r = await api("PATCH", `/classes/${id}`, changes);
+    if (!r) return;
+    S.data.product_classes = S.data.product_classes.map((x) => (x.id === id ? r : x));
+    render();
+    openClass(id, inv);
+  };
+  const join = async (productId, classId) => {
+    if (await api("PATCH", `/products/${productId}`, { class_id: classId })) { await refresh(); openClass(id, inv); }
+  };
+  dlg.onchange = (e) => {
+    const t = e.target;
+    if (t.dataset.cf) return saveClassStock(c, Number(t.closest(".cl-stock").dataset.inv), t.closest(".cl-stock"));
+    if (t.dataset.c) return saveClass({ [t.dataset.c]: t.type === "checkbox" ? t.checked : t.value });
+    if (t.dataset.w && t.value.trim()) return saveClass({ [t.dataset.w]: t.value.trim() });
+  };
+  dlg.oninput = (e) => {
+    if (!e.target.matches(".cl-find")) return;
+    const found = productsFor({ id: 0 }, e.target.value.trim()).filter((p) => p.class_id !== id && p.user_id === c.user_id);
+    $(".cl-found", dlg).innerHTML = found.map((p) => productLine(p, `<button type="button" class="link cl-add" data-product="${p.id}">${p.class_id ? `Move here from 🧺 ${h(classById(p.class_id)?.name || "another")}` : "+ Add"}</button>`)).join("")
+      || (e.target.value.trim() ? '<li class="muted small">No product matches (add it in Products first).</li>' : "");
+  };
+  dlg.onclick = async (e) => {
+    const b = e.target.closest("button");
+    if (!b) return;
+    const chips = b.closest("[data-pick]");
+    if (chips && b.dataset.value !== undefined) return saveClass({ [chips.dataset.pick]: b.dataset.value });
+    if (b.classList.contains("cl-add")) return join(Number(b.dataset.product), id);
+    if (b.classList.contains("cl-remove")) return join(Number(b.dataset.product), null);
+    if (b.classList.contains("cl-open-product")) { dlg.close(); return openProduct(Number(b.dataset.product), inv); }
+    if (b.classList.contains("cl-delete")) {
+      if (!confirm(`Delete the class “${c.name}”? Its products stay, each on its own (with no minimum: set one on each that needs it).`)) return;
+      if (await api("DELETE", `/classes/${id}`)) { dlg.close(); await refresh(); }
+    }
+  };
+  dlg.onclose = () => renderList();
+  if (!dlg.open) dlg.showModal();
+}
 
 // ---- an item's details ----
 // How many there are, where, the minimum, and lending; what it *is* is its product's (Edit
@@ -1424,7 +1604,7 @@ function openItem(id) {
         <input type="number" data-f="quantity" min="0" step="any" inputmode="decimal" value="${fmtQty(it.quantity)}" aria-labelledby="ii-count-head">
         <button type="button" class="ii-more" aria-label="One more">+</button></span></div>
     <div class="ii-place"><span class="ii-place-head">Place</span>${placeField(inv, it.location_id, 'data-f="location_id"')}</div>
-    ${it.used_up ? `<div class="two">
+    ${it.used_up && classOf(it) ? classStockFields(it) : it.used_up ? `<div class="two">
       <label title="Below this, it goes on the shopping list">Keep at least <input type="number" data-f="keep_at_least" min="0" step="any" value="${it.keep_at_least ?? ""}" placeholder="none"></label>
       <label title="How many to buy back up to (else the minimum)">Buy back up to <input type="number" data-f="restock_to" min="0" step="any" value="${it.restock_to ?? ""}" placeholder="the minimum"></label>
     </div>` : `<div class="ii-lend">${it.lent_to
@@ -1444,13 +1624,38 @@ function openItem(id) {
   if (!dlg.open) dlg.showModal();
 }
 
+// For one of a class: the class's minimum in this inventory (any of its products will do).
+function classStockFields(it) {
+  const cls = classOf(it), st = classStock(it.inventory_id, cls), unit = shownUnit(cls.unit);
+  return `<div class="ii-class"><p class="small">Kept up as part of <button type="button" class="link ii-class-open">🧺 ${h(cls.name)}</button>
+      (any of its products will do): ${fmtQty(classTotal(it.inventory_id, cls))}${unit ? ` ${h(unit)}` : ""} in all here.</p>
+    <div class="two">
+      <label title="When the class has fewer than this here, it goes on the shopping list">Keep at least (of all of them)
+        <input type="number" data-cf="keep_at_least" min="0" step="any" value="${st?.keep_at_least ?? ""}" placeholder="none"></label>
+      <label title="How many to buy back up to (else the minimum)">Buy back up to <input type="number" data-cf="restock_to" min="0" step="any"
+        value="${st?.restock_to ?? ""}" placeholder="the minimum"></label>
+    </div></div>`;
+}
+
+// A class's minimum in an inventory, from the two boxes in el (its keep_at_least and restock_to).
+async function saveClassStock(cls, invId, el) {
+  const num = (f) => { const v = $(`[data-cf="${f}"]`, el)?.value ?? ""; return v === "" ? null : Number(v); };
+  const wasLow = lowCount();
+  const r = await api("PUT", `/classes/${cls.id}/stock`, { inventory_id: invId, keep_at_least: num("keep_at_least"), restock_to: num("restock_to") });
+  if (!r) return null;
+  S.data.class_stock = (S.data.class_stock || []).filter((x) => !(x.class_id === cls.id && x.inventory_id === invId));
+  if (r.keep_at_least != null || r.restock_to != null) S.data.class_stock.push(r);
+  if (wasLow !== lowCount()) render(); else renderList();
+  return r;
+}
+
 async function saveItem(id, changes) {
   const it = await api("PATCH", `/items/${id}`, changes);
   if (!it) return null;
-  const was = itemById(id);
+  const wasLow = lowCount();
   replaceItem(it);
   if (["keep_at_least", "restock_to", "quantity", "lent_to", "deleted"].some((k) => k in changes) &&
-      (isLow(was || it) !== isLow(it) || "lent_to" in changes)) await refresh();
+      (wasLow !== lowCount() || "lent_to" in changes)) await refresh();
   if ($("#item-dialog")?.open && Number($("#item-dialog").dataset.item) === id && !("tags" in changes)) openItem(id);
   return it;
 }
@@ -1464,6 +1669,7 @@ async function itemChanged(e) {
     if (data) { replaceItem(data); openItem(id); }
     return;
   }
+  if (t.dataset.cf) return saveClassStock(classOf(it), it.inventory_id, t.closest(".ii-class"));
   const f = t.dataset.f;
   if (!f) return;
   const value = f === "tags" ? t.value.split(",").map((x) => x.trim()).filter(Boolean)
@@ -1490,6 +1696,7 @@ async function itemClicked(e) {
   if (b.classList.contains("ii-less") || b.classList.contains("ii-more")) {
     return saveItem(id, { quantity: Math.max(0, it.quantity + (b.classList.contains("ii-more") ? 1 : -1)) });
   }
+  if (b.classList.contains("ii-class-open")) { $("#item-dialog").close(); return openClass(classOf(it).id, inventoryById(it.inventory_id)); }
   if (b.classList.contains("ii-product")) { $("#item-dialog").close(); return openProduct(it.product_id, inventoryById(it.inventory_id)); }
   if (b.classList.contains("ii-lend-btn")) {
     const who = prompt(`Lend “${it.name}” to whom?`)?.trim();
@@ -1727,6 +1934,7 @@ function bindInventory() {
       return refresh();
     }
     if (row && b.classList.contains("iv-open")) return openItem(Number(row.dataset.item));
+    if (b.classList.contains("iv-class")) return openClass(Number(b.dataset.class), inv);
     if (row && b.classList.contains("iv-product")) return openProduct(itemById(Number(row.dataset.item)).product_id, inv);
     if (row && (b.classList.contains("iv-minus") || b.classList.contains("iv-plus"))) {
       return countIn({ item_id: Number(row.dataset.item) }, b.classList.contains("iv-plus") ? 1 : -1);

@@ -1144,7 +1144,7 @@ function renderNav() {
        <button class="icon add-project" title="New project" aria-label="New project">+</button>
      </div>` +
     navItem("shopping", "Shopping", shoppingCount(), shoppingCritical().length ? "critical" : "") +
-    navItem("inventory", "Inventory", (S.data.items || []).filter(isLow).length) +
+    navItem("inventory", "Inventory", lowCount()) +
     navItem("notes", "Notes", 0) +
     navItem("journal", "Journal", 0) +
     navItem("cabinet", "Documents", cabinetCount()) +

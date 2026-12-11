@@ -61,6 +61,9 @@ In brief:
   - **Add to inventory / Use:** scan (camera, or a USB/Bluetooth scanner) or type a name, set the
     count, done.
   - **Running low:** below its minimum, a thing is on the Shopping page by itself.
+  - **Classes (any brand will do):** products that are all as good as each other (baking soda,
+    soy sauce) are counted together against one minimum per inventory; the class, not a brand,
+    goes on the shopping list, and ticking it off asks which brand came (or scans it).
 - **Documents** (a file cabinet): papers (PDFs, photos, scans made into one PDF, PDFs captured
   from other apps or opened with Entropicide) with the date on them, who they're from, tags and
   notes, in drawers and folders; a document can be in several folders (links, not copies), and notes and journal entries can be filed too. Renewal reminders become tasks;

@@ -136,6 +136,24 @@ function pickChips(field, choices, value, other = "Other…") {
     <input class="iv-chip-other" data-w="${field}" value="${known ? "" : h(value || "")}" placeholder="${h(other)}" aria-label="${h(other)}"></div>`;
 }
 
+// A drop-down to choose one, for lists that grow long (categories, classes): attr names what it
+// sets. none: a first choice of nothing; other: a last choice that asks for a new one's name
+// (chosenValue). A value not in the list is kept as a choice of its own.
+const OTHER = "\u0001other";
+function pickSelect(attr, field, choices, value, { none = "", other = "", ask = "" } = {}) {
+  const has = choices.some(([v]) => String(v) === String(value ?? ""));
+  const all = [...(none ? [["", none]] : []), ...choices, ...(value && !has ? [[value, value]] : []), ...(other ? [[OTHER, other]] : [])];
+  return `<select class="pick-select" ${attr}="${field}"${ask ? ` data-ask="${h(ask)}"` : ""}>${options(all, value ?? "")}</select>`;
+}
+// What a drop-down chose: its value, or for "Another …" the name typed (null if none was).
+function chosenValue(t) {
+  if (t.value !== OTHER) return t.value;
+  return prompt(t.dataset.ask || "Its name")?.trim() || null;
+}
+const categoryChoices = (inv) => categoryList(inv).map((c) => [c, c]);
+const categorySelect = (attr, inv, value) => pickSelect(attr, "category", categoryChoices(inv), value,
+  { none: "No category", other: "Another category…", ask: "The new category's name" });
+
 // A wizard's draft, kept as it's typed (so a reload doesn't lose it).
 const loadDraft = (name) => { try { return JSON.parse(load(name, "null")); } catch { return null; } };
 const saveDraft = (name, value) => save(name, value ? JSON.stringify(value) : "null");
@@ -1075,14 +1093,14 @@ function drawProductWizard() {
       <p class="pw-buttons"><button type="button" class="link pw-back">← Back</button></p>`;
   } else {
     body = `<p class="pw-summary"><b>${h(s.brand ? `${s.brand} ${s.name}` : s.name)}</b>${s.size ? ` <span class="muted">${h(s.size)}</span>` : ""}</p>
-      <h3>Category</h3>${pickChips("category", categoryList(inv), s.category, "Another category")}
+      <label class="pd-select">Category ${categorySelect("data-w", inv, s.category)}</label>
       <h3>Counted in</h3>${pickChips("unit", unitList(), s.unit, "Other unit")}
       <h3>It's</h3><div class="iv-chips" data-pick="used_up">
         <button type="button" class="cat-chip${s.used_up ? " on" : ""}" data-value="1">Used up, and bought again</button>
         <button type="button" class="cat-chip${s.used_up ? "" : " on"}" data-value="">Kept (a tool, a ladder)</button></div>
-      ${s.used_up && myClasses().length ? `<h3>Class <span class="muted small">(when any brand will do)</span></h3>
-        <div class="iv-chips" data-pick="class_id">${[["", "None"], ...classesLike(s.name).map((c) => [String(c.id), `🧺 ${c.name}`])].map(([id, label]) =>
-          `<button type="button" class="cat-chip${String(s.class_id || "") === id ? " on" : ""}" data-value="${id}">${h(label)}</button>`).join("")}</div>` : ""}
+      ${s.used_up && myClasses().length ? `<label class="pd-select" title="When any brand will do: products in a class are counted together">Class
+        ${pickSelect("data-w", "class_id", classChoices(classesLike(s.name).filter((c) => wordsTest(c.name)?.([s.name]))), s.class_id ? String(s.class_id) : "",
+          { none: "None (this brand only)" })}</label>` : ""}
       <label class="check pw-critical-row"><input type="checkbox" class="pw-critical" ${s.critical ? "checked" : ""}>
         ⚡ Critical: when it's on the shopping list, it's in Focus too</label>
       ${s.back && inv && placeOptions(inv).length ? `<h3>Where it goes in ${h(inv.name)}</h3>
@@ -1099,7 +1117,7 @@ function drawProductWizard() {
 
 function productWizardTyped(e) {
   const t = e.target, s = PW.state;
-  if (!t.dataset.w || !s) return;
+  if (!t.dataset.w || !s || t.value === OTHER) return;  // ("Another …" is asked for once it's chosen)
   s[t.dataset.w] = t.value;
   if (t.classList.contains("iv-chip-other")) t.closest(".iv-chips").querySelectorAll(".cat-chip").forEach((c) => c.classList.remove("on"));
   saveDraft("productDraft", s);
@@ -1107,6 +1125,11 @@ function productWizardTyped(e) {
 
 async function productWizardChanged(e) {
   const t = e.target;
+  if (t.matches(".pick-select") && t.value === OTHER) {
+    const value = chosenValue(t);
+    if (value) { PW.state[t.dataset.w] = value; saveDraft("productDraft", PW.state); }
+    return drawProductWizard();
+  }
   if (t.classList.contains("pw-critical")) { PW.state.critical = t.checked; return saveDraft("productDraft", PW.state); }
   if (t.classList.contains("pw-place")) {
     PW.state.location = Number(t.value) || null;
@@ -1409,10 +1432,10 @@ function openProduct(id, inv = currentInventory()) {
     <div class="pd-url-row"><input id="pd-url" data-f="url" type="url" value="${h(p.url || "")}" placeholder="https://www.walmart.com/ip/…">
       ${shopSearchLinks(p)}</div>
     ${p.url ? `<p class="small"><a href="${h(p.url)}" target="_blank" rel="noopener noreferrer">Open its page ↗</a></p>` : ""}
-    <h3>Category</h3>${pickChips("category", categoryList(inv), p.category, "Another category").replaceAll("data-w=", "data-f=")}
+    <label class="pd-select">Category ${categorySelect("data-f", inv, p.category)}</label>
     <h3>Counted in</h3>${pickChips("unit", unitList(), p.unit, "Other unit").replaceAll("data-w=", "data-f=")}
     <label class="check"><input type="checkbox" data-f="used_up" ${p.used_up ? "checked" : ""}> Used up, and bought again (else it's kept)</label>
-    ${p.used_up ? `<h3>Class <span class="muted small">(when any brand will do)</span></h3>${classChips(p)}` : ""}
+    ${p.used_up ? classField(p) : ""}
     <label class="check"><input type="checkbox" data-f="critical" ${p.critical ? "checked" : ""}> ⚡ Critical: when it's on the shopping list, it's in Focus too</label>
     <div class="ii-codes"><span>Barcodes</span> ${p.codes.map((c) => `<span class="ii-code"><code>${h(c)}</code><button type="button" class="link pd-code-view" data-code="${h(c)}"
       title="Show it as a barcode, to scan">View</button><button type="button" class="link pd-code-del" data-code="${h(c)}" aria-label="Remove">✕</button></span>`).join("") || '<span class="muted">none</span>'}
@@ -1428,16 +1451,21 @@ function openProduct(id, inv = currentInventory()) {
     if (!("name" in changes || "brand" in changes || "size" in changes || "url" in changes) || "url" in changes) openProduct(id, inv);
   };
   dlg.onchange = async (e) => {
-    const t = e.target;
-    if (t.dataset.f) saveProduct({ [t.dataset.f]: t.type === "checkbox" ? t.checked : t.value });
+    const t = e.target, f = t.dataset.f;
+    if (!f) return;
+    if (f === "class_id") {
+      if (t.value === OTHER) { t.value = p.class_id ? String(p.class_id) : ""; return newClass(p, inv); }
+      return saveProduct({ class_id: t.value ? Number(t.value) : null });
+    }
+    const value = t.type === "checkbox" ? t.checked : t.tagName === "SELECT" ? chosenValue(t) : t.value;
+    if (value === null) return openProduct(id, inv);
+    saveProduct({ [f]: value });
   };
   dlg.onclick = async (e) => {
     if (e.target.matches(".pd-pic")) return showLarge(`<img src="${h(p.image)}" alt="">`, fullName(p));
     const b = e.target.closest("button");
     if (!b) return;
     if (b.classList.contains("pd-code-view")) return showLarge(barcodeSvg(b.dataset.code), fullName(p));
-    if (b.dataset.classId !== undefined) return saveProduct({ class_id: b.dataset.classId ? Number(b.dataset.classId) : null });
-    if (b.classList.contains("pd-class-new")) return newClass(p, inv);
     if (b.classList.contains("pd-class-open")) { dlg.close(); return openClass(p.class_id, inv); }
     const chips = b.closest("[data-pick]");
     if (chips && b.dataset.value !== undefined) return saveProduct({ [chips.dataset.pick]: b.dataset.value });
@@ -1477,16 +1505,24 @@ const invItemsOf = (p) => (S.data.items || []).filter((i) => i.product_id === p.
 // inventory the class has a minimum of its own, and it's the class that goes on the shopping
 // list. A product joins one from its own page (Class) or the class's (+ Add a product).
 
-// The classes a product can be in (its maker's), as chips, and + New class.
-function classChips(p) {
-  const choices = [["", "None"], ...(S.data.product_classes || []).filter((c) => c.user_id === p.user_id).map((c) => [c.id, `🧺 ${c.name}`])];
-  return `<div class="iv-chips pd-classes">${choices.map(([id, label]) =>
-    `<button type="button" class="cat-chip${String(p.class_id ?? "") === String(id) ? " on" : ""}" data-class-id="${id}">${h(label)}</button>`).join("")}
-    <button type="button" class="link pd-class-new">+ New class…</button>
-    ${p.class_id && classById(p.class_id) ? '<button type="button" class="link pd-class-open">Open the class</button>' : ""}</div>`;
+// A class's name, with whose it is when it's someone else's (in a shared inventory).
+const className = (c) => (c.user_id === S.data.user.id ? c.name : `${c.name} (${personName(c.user_id)}'s)`);
+
+// The classes a product can be in (any this person sees, whoever made it): a drop-down, with
+// + New class… at its end, and the class's page a tap away.
+// (Those in first come first, in its order: the classes named like a new product.)
+function classChoices(first = []) {
+  const rank = (c) => (first.includes(c) ? first.indexOf(c) : first.length);
+  return [...(S.data.product_classes || [])].sort((a, b) => rank(a) - rank(b) || natural(className(a), className(b)))
+    .map((c) => [String(c.id), `🧺 ${className(c)}`]);
+}
+function classField(p) {
+  return `<label class="pd-select" title="When any brand will do: products in a class are counted together">Class
+    ${pickSelect("data-f", "class_id", classChoices(), p.class_id ? String(p.class_id) : "", { none: "None (this brand only)", other: "+ New class…" })}</label>
+    ${p.class_id && classById(p.class_id) ? '<p class="small"><button type="button" class="link pd-class-open">Open the class</button></p>' : ""}`;
 }
 
-const myClasses = () => (S.data.product_classes || []).filter((c) => c.user_id === S.data.user.id);
+const myClasses = () => (S.data.product_classes || []);
 // My classes, those named like name first (Baking soda, for "Pure baking soda"): the likeliest.
 function classesLike(name) {
   const like = (c) => (wordsTest(c.name)?.([name]) ? 0 : 1);
@@ -1505,10 +1541,10 @@ async function newClass(p, inv) {
   openClass(c.id, inv);
 }
 
-// Products named like a class (all its words in theirs), not in a class yet: likely members.
+// Products named like a class (all its words in theirs; anyone's), not in a class yet: likely members.
 function classSuggestions(cls) {
   const test = wordsTest(cls.name);
-  return test ? (S.data.products || []).filter((p) => !p.class_id && p.used_up && p.user_id === cls.user_id && test([p.name])) : [];
+  return test ? (S.data.products || []).filter((p) => !p.class_id && p.used_up && test([p.name])) : [];
 }
 
 function openClass(id, inv = currentInventory()) {
@@ -1545,18 +1581,18 @@ function openClass(id, inv = currentInventory()) {
           <label>Buy back up to <input type="number" data-cf="restock_to" min="0" step="any" value="${st?.restock_to ?? ""}" placeholder="the minimum"></label></div></div>`;
     }).join("") || '<p class="muted small">Start an inventory first.</p>'}
     <h3>Its products</h3>
-    <ul class="plain pr-list cl-members">${members.map((p) => productLine(p, mine || p.user_id === S.data.user.id
-      ? `<button type="button" class="icon cl-remove" data-product="${p.id}" title="Take it out of the class" aria-label="Take it out of the class">✕</button>` : "")).join("")
+    <ul class="plain pr-list cl-members">${members.map((p) => productLine(p,
+      `<button type="button" class="icon cl-remove" data-product="${p.id}" title="Take it out of the class" aria-label="Take it out of the class">✕</button>`)).join("")
       || '<li class="muted small">None yet: add the brands that will do.</li>'}</ul>
     ${suggested.length ? `<p class="small muted">These look like it:</p><ul class="plain pr-list">${suggested.map((p) =>
       productLine(p, `<button type="button" class="link cl-add" data-product="${p.id}">+ Add</button>`)).join("")}</ul>` : ""}
     <input class="cl-find" placeholder="+ Add a product: find it by name" aria-label="Add a product to the class">
     <ul class="plain pr-list cl-found"></ul>
-    <h3>Category</h3>${pickChips("category", categoryList(inv), c.category, "Another category")}
+    <label class="pd-select">Category ${categorySelect("data-c", inv, c.category)}</label>
     <h3>Counted in</h3>${pickChips("unit", unitList(), c.unit, "Other unit")}
     <label class="check"><input type="checkbox" data-c="critical" ${c.critical ? "checked" : ""}> ⚡ Critical: when it's on the shopping list, it's in Focus too</label>
     <p class="ii-foot">${mine ? '<button type="button" class="danger cl-delete">Delete the class</button>' : ""}</p>`;
-  if (!mine) for (const x of dlg.querySelectorAll("[data-c], [data-pick] button, [data-pick] input, .cl-find")) x.disabled = true;
+  if (!mine) for (const x of dlg.querySelectorAll("[data-c], [data-pick] button, [data-pick] input")) x.disabled = true;
   const saveClass = async (changes) => {
     const r = await api("PATCH", `/classes/${id}`, changes);
     if (!r) return;
@@ -1570,12 +1606,15 @@ function openClass(id, inv = currentInventory()) {
   dlg.onchange = (e) => {
     const t = e.target;
     if (t.dataset.cf) return saveClassStock(c, Number(t.closest(".cl-stock").dataset.inv), t.closest(".cl-stock"));
-    if (t.dataset.c) return saveClass({ [t.dataset.c]: t.type === "checkbox" ? t.checked : t.value });
+    if (t.dataset.c) {
+      const value = t.type === "checkbox" ? t.checked : t.tagName === "SELECT" ? chosenValue(t) : t.value;
+      return value === null ? openClass(id, inv) : saveClass({ [t.dataset.c]: value });
+    }
     if (t.dataset.w && t.value.trim()) return saveClass({ [t.dataset.w]: t.value.trim() });
   };
   dlg.oninput = (e) => {
     if (!e.target.matches(".cl-find")) return;
-    const found = productsFor({ id: 0 }, e.target.value.trim()).filter((p) => p.class_id !== id && p.user_id === c.user_id);
+    const found = productsFor({ id: 0 }, e.target.value.trim()).filter((p) => p.class_id !== id);
     $(".cl-found", dlg).innerHTML = found.map((p) => productLine(p, `<button type="button" class="link cl-add" data-product="${p.id}">${p.class_id ? `Move here from 🧺 ${h(classById(p.class_id)?.name || "another")}` : "+ Add"}</button>`)).join("")
       || (e.target.value.trim() ? '<li class="muted small">No product matches (add it in Products first).</li>' : "");
   };

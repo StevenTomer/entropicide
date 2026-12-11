@@ -2079,17 +2079,16 @@ def classes_json(rows):
 
 
 def join_class(product_id, class_id):
-    """Puts a product in a class (None: in none). Its items' own minimums become the class's
+    """Puts a product in a class (None: in none): any class g.user may change, whoever made it
+    (in a shared inventory, one person's brand often joins another's class). Its items' own
+    minimums become the class's
     in their inventories (where the class hasn't one yet), so nothing stops being watched: in a
     class, only the class's minimum counts. Not committed."""
     conn = db.get_db()
-    owner = conn.execute("SELECT user_id FROM products WHERE id = ?", (product_id,)).fetchone()[0]
     if class_id in (None, ""):
         conn.execute("UPDATE products SET class_id = NULL, updated_at = datetime('now') WHERE id = ?", (product_id,))
         return
     cls = product_class(int(class_id), change=True)
-    if cls["user_id"] != owner:
-        raise ValueError("A product goes only in a class of its own maker's.")
     conn.execute("UPDATE products SET class_id = ?, updated_at = datetime('now') WHERE id = ?", (cls["id"], product_id))
     for it in conn.execute("SELECT * FROM items WHERE product_id = ? AND deleted_at IS NULL", (product_id,)).fetchall():
         if it["keep_at_least"] is None and it["restock_to"] is None:

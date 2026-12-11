@@ -71,9 +71,11 @@ def test_classes_are_their_makers(app, user_client):
     assert cat.put(f"/api/classes/{cls['id']}/stock", json={"inventory_id": inv, "keep_at_least": 3}, headers=H).status_code == 403
     assert bob.patch(f"/api/classes/{lone['id']}", json={"name": "Mine"}, headers=H).status_code == 404
     assert bob.delete(f"/api/classes/{cls['id']}", headers=H).status_code == 403
-    # Bob's own product can't go in Ann's class.
-    mine = bob.post("/api/products", json={"name": "Tamari"}, headers=H).get_json()
-    assert bob.patch(f"/api/products/{mine['id']}", json={"class_id": cls["id"]}, headers=H).status_code == 400
+    # Bob's own brand, in the shared pantry, goes in Ann's class (and Ann sees it there); Cat's can't.
+    tamari = count(bob, inv, code="444", delta=1, name="Tamari").get_json()["item"]
+    assert bob.patch(f"/api/products/{tamari['product_id']}", json={"class_id": cls["id"]}, headers=H).status_code == 200
+    assert {p["name"]: p["class_id"] for p in data(ann)["products"]}["Tamari"] == cls["id"]
+    assert cat.patch(f"/api/products/{tamari['product_id']}", json={"class_id": None}, headers=H).status_code == 403
 
 
 def test_export_and_upgrade(app, user_client, tmp_path):

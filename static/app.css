@@ -1172,6 +1172,9 @@ dialog.iv-wizard { width: min(32rem, calc(100vw - 1rem)); }
 .cl-found:empty { display: none; }
 .cl-find { width: 100%; margin-top: 0.5rem; }
 .ii-class { margin: 0.5rem 0; }
+/* A drop-down (category, class) on a product's, a class's and Add a product's pages. */
+.pd-select { display: flex; flex-direction: column; gap: 0.25rem; margin-top: 0.75rem; font-weight: 600; }
+.pd-select select { font-weight: normal; max-width: 100%; }
 .ii-class p { margin: 0.25rem 0; }
 .iv-class { font-size: inherit; text-align: left; }
 /* By category: a class's products together, indented under a line for the class. */

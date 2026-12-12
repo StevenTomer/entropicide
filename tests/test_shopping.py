@@ -21,7 +21,11 @@ def test_one_offs_and_products(user_client):
     assert e["product"]["url"] is None and e["product"]["tags"] == []
     ann.patch(f"/api/products/{soup}", json={"url": "walmart.com/ip/1"}, headers=H)
     assert data(ann)["shopping_entries"][-1]["product"]["url"] == "https://walmart.com/ip/1"  # (its shop link, on the list)
-    assert add(product_id=soup).status_code == 400  # (which inventory it goes into)
+    # A product kept in no inventory (bagels): on the list all the same, going nowhere once bought.
+    bagels = ann.post("/api/products", json={"name": "Bagels"}, headers=H).get_json()["id"]
+    b = add(product_id=bagels).get_json()
+    assert b["inventory_id"] is None
+    ann.delete(f"/api/shopping/{b['id']}", headers=H)
     assert add(name="").status_code == 400
     # ⚡ on a product, and on an entry.
     ann.patch(f"/api/products/{soup}", json={"critical": True}, headers=H)

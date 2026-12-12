@@ -18,6 +18,10 @@ Settings → Troubleshooting.
   place has its own count, and optionally its own minimum; below it, the shopping list says what to
   move there from its other places (and what to buy if they can't spare enough). By place, it's
   under each; − asks which place. Things in one place are unchanged.
+- **📷 Scan on the shopping list:** scan a barcode to put its product on the list, making a new
+  product if need be. Products needn't be in any inventory (bagels): bought, they're just ticked off.
+- **A class's shop link:** a class on the shopping list (any brand of baking soda) has the shop
+  link of one of its brands, when one has one, to order it there.
 - **Several categories:** a product or class can be in more than one (Strawberry jam: Sandwiches
   and Preserves), chosen from a drop-down list of checkboxes (with a box to find or add one). By
   category, it's under each.

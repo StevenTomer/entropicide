@@ -55,8 +55,10 @@ function shoppingRows(listId = null) {
     const inv = inventoryById(invId);
     if (!inv || (listId !== null && shoppingListFor(inv) !== listId)) continue;
     const last = classLast(invId, cls);
+    // (Any brand will do, but a shop link to one of them saves a search: the one last counted that has one.)
+    const linked = classByLast(invId, cls).find((p) => p.url);
     rows.push({ key: `class:${invId}:${cls.id}`, kind: "class", cls, total, stock, name: cls.name, brand: "", unit: cls.unit,
-      category: catsOf(cls)[0] || [...new Set(classItems(invId, cls).flatMap(catsOf))].sort(natural)[0] || "", image: last?.image || "", critical: !!cls.critical, inv, url: "", tags: cls.tags || [],
+      category: catsOf(cls)[0] || [...new Set(classItems(invId, cls).flatMap(catsOf))].sort(natural)[0] || "", image: last?.image || "", critical: !!cls.critical, inv, url: linked?.url || "", urlOf: linked ? fullName(linked) : "", tags: cls.tags || [],
       need: Math.max((stock.restock_to ?? stock.keep_at_least) - total, 1) });
   }
   for (const e of S.data.shopping_entries || []) {
@@ -97,7 +99,7 @@ function shoppingRow(r) {
     r.inv ? `<span>for ${h(r.inv.name)}</span>` : r.kind === "entry" && !r.entry.product_id ? '<span class="muted">one-off</span>' : "",
     // (Its page at a shop, to order it or check the price there.)
     ...r.tags.map((t) => `<span class="tag">${h(t)}</span>`),
-    r.url ? `<a class="sh-link" href="${h(r.url)}" target="_blank" rel="noopener noreferrer" title="${h(r.url)}">${h(hostOf(r.url) || "Its page")} ↗</a>` : "",
+    r.url ? `<a class="sh-link" href="${h(r.url)}" target="_blank" rel="noopener noreferrer" title="${h(r.urlOf ? `${r.urlOf}: ${r.url}` : r.url)}">${h(hostOf(r.url) || "Its page")}${r.urlOf ? ` (${h(r.urlOf)})` : ""} ↗</a>` : "",
   ].filter(Boolean).join("");
   return `<div class="sh-row${r.critical ? " critical" : ""}" data-sh="${r.key}">
     <input type="checkbox" class="sh-tick" aria-label="${r.kind === "move" ? "Moved" : "Got it"}: ${h(r.name)}" title="${r.kind === "move" ? "Moved them" : "Got it"}">
@@ -145,6 +147,7 @@ function renderShopping(el) {
   <form class="sh-add" autocomplete="off">
     <input class="sh-add-text" value="${h(typed)}" placeholder="Add something to buy (gum drops, 2 milk), or find a product" aria-label="Something to buy" enterkeyhint="done">
     <button>Add</button>
+    <button type="button" class="sh-scan" title="Scan its barcode: a product (a new one is made, and needn't go in any inventory)">📷 Scan</button>
   </form>
   <div class="sh-matches">${shoppingMatchesHtml(typed)}</div>`;
   if (!rows.length) {
@@ -180,13 +183,10 @@ function parseShoppingText(text) {
   return m ? { quantity: Number(m[1].replace(",", ".")), name: m[2].trim() } : { quantity: null, name: String(text || "").trim() };
 }
 
-// Which inventory a product goes into once bought: where it is already, else the one last
-// chosen, else the first.
+// Which inventory a product goes into once bought: where it is already, else none (bagels: a
+// product, to scan and put on the list, but kept in no inventory: once bought, just ticked off).
 function inventoryForProduct(p) {
-  const here = (S.data.items || []).find((i) => i.product_id === p.id);
-  if (here) return here.inventory_id;
-  const last = Number(load("shoppingInventory", ""));
-  return inventoryById(last) ? last : (S.data.inventories || [])[0]?.id ?? null;
+  return (S.data.items || []).find((i) => i.product_id === p.id)?.inventory_id ?? null;
 }
 
 async function addToShopping(fields) {
@@ -202,14 +202,25 @@ async function addToShopping(fields) {
 
 async function addProductToShopping(p, quantity = null) {
   const inv = inventoryForProduct(p);
-  if (!inv) return toast("Start an inventory first (Inventory), for it to go into once bought.");
   if (shoppingRows(currentShoppingList().id).some((r) => (r.kind === "entry" && r.entry.product_id === p.id) || (r.kind === "low" && r.item.product_id === p.id))) {
     return toast(`${p.name} is on the list already.`);
   }
   const asClass = p.class_id && shoppingRows(currentShoppingList().id).find((r) => r.kind === "class" && r.cls.id === p.class_id);
   if (asClass) return toast(`${asClass.name} is on the list already (any brand will do).`);
   await addToShopping({ product_id: p.id, inventory_id: inv, quantity });
-  toast(`${p.name}: on the list, for ${inventoryById(inv)?.name || "an inventory"}.`);
+  toast(inv ? `${p.name}: on the list, for ${inventoryById(inv)?.name || "an inventory"}.` : `${p.name}: on the list.`);
+}
+
+// 📷 Scan beside Add: a barcode puts its product on the list; one that's new is made a product
+// first (Add a product, which looks it up), and needn't go in any inventory.
+async function scanToShopping() {
+  const code = await scanOne("Scan something to buy");
+  if (!code) return;
+  const { quantity } = parseShoppingText($(".sh-add-text")?.value || "");
+  const p = (S.data.products || []).find((x) => x.codes.includes(code));
+  if (p) return addProductToShopping(p, quantity);
+  shoppingAfterProduct = (made) => addProductToShopping(made, quantity);
+  openProductWizard({ code });
 }
 
 function removeEntryLocally(id) {
@@ -221,6 +232,15 @@ async function gotShopping(key) {
   const r = shoppingRows().find((x) => x.key === key);
   if (!r) return;
   const unit = shownUnit(r.unit);
+  // (A one-off, or a product kept in no inventory: bought, it just goes.)
+  const nowhere = r.kind === "entry" && r.entry.product_id && !(r.entry.inventory_id || inventoryForProduct({ id: r.entry.product_id }));
+  if (nowhere) {
+    const e = r.entry;
+    await api("DELETE", `/shopping/${e.id}`);
+    removeEntryLocally(e.id);
+    render();
+    return toast(`Got ${r.name}.`, () => addToShopping({ product_id: e.product_id, quantity: e.quantity, critical: e.critical }));
+  }
   if (r.kind === "entry" && !r.entry.product_id) {
     const e = r.entry;
     await api("DELETE", `/shopping/${e.id}`);
@@ -244,7 +264,6 @@ async function gotShopping(key) {
     if (res?.item) replaceItem(res.item);
   } else {
     const e = r.entry, invId = e.inventory_id || inventoryForProduct({ id: e.product_id });
-    if (!invId) return toast("Which inventory does it go into? Start one first (Inventory).");
     const res = await api("POST", "/items/count", { inventory_id: invId, product_id: e.product_id, delta: n,
       location_id: Number(load(`inventoryPlace${invId}`, "")) || null });
     if (!res?.item) return render();
@@ -384,6 +403,7 @@ function bindShopping() {
       const { quantity } = parseShoppingText($(".sh-add-text").value);
       return addProductToShopping(productById(Number(b.dataset.product)), quantity);
     }
+    if (b.classList.contains("sh-scan")) return scanToShopping();
     if (b.classList.contains("sh-new-product")) {
       const { quantity, name } = parseShoppingText($(".sh-add-text").value);
       shoppingAfterProduct = (p) => addProductToShopping(p, quantity);

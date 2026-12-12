@@ -1856,7 +1856,8 @@ def shopping_fields(data, conn):
 @login_required
 def add_shopping():
     """Something added to a shopping list (list_id): a one-off ({"name"}), or a product
-    ({"product_id", "inventory_id"}: where it goes once bought); with quantity and critical."""
+    ({"product_id", "inventory_id"}: where it goes once bought, if anywhere: bagels are a product,
+    to scan, but kept in no inventory); with quantity and critical."""
     data, conn = body(), db.get_db()
     try:
         lst = owned("shopping_lists", int(data.get("list_id") or 0))
@@ -1864,8 +1865,6 @@ def add_shopping():
         if data.get("product_id"):
             p = product(int(data["product_id"]))
             fields |= {"product_id": p["id"], "name": ""}
-            if not fields.get("inventory_id"):
-                raise ValueError("Say which inventory it goes into, once bought.")
         elif not fields.get("name"):
             raise ValueError("What's to buy?")
     except (ValueError, TypeError) as e:

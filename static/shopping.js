@@ -90,7 +90,6 @@ const shoppingCritical = () => shoppingRows().filter((r) => r.critical);
 function shoppingRow(r) {
   const unit = shownUnit(r.unit);
   const meta = [
-    r.brand ? `<span class="iv-brand">${h(r.brand)}</span>` : "",
     r.kind === "low" ? `<span class="iv-low">${r.item.keep_at_least != null && r.item.quantity < r.item.keep_at_least
       ? `Low: ${fmtQty(r.item.quantity)} left, keep ${fmtQty(r.item.keep_at_least)}`
       : `Low in ${h(r.item.places.filter(lowAt).map((p) => placePath(p.location_id)).join(", "))}`}</span>` : "",
@@ -102,14 +101,16 @@ function shoppingRow(r) {
     ...r.tags.map((t) => `<span class="tag">${h(t)}</span>`),
     r.url ? `<a class="sh-link" href="${h(r.url)}" target="_blank" rel="noopener noreferrer" title="${h(r.urlOf ? `${r.urlOf}: ${r.url}` : r.url)}">${h(hostOf(r.url) || "Its page")}${r.urlOf ? ` (${h(r.urlOf)})` : ""} ↗</a>` : "",
   ].filter(Boolean).join("");
+  // The brand before the name, as on the inventory list.
+  const named = `${r.brand ? `<span class="iv-brand">${h(r.brand)}</span> ` : ""}${h(r.name)}`;
   return `<div class="sh-row${r.critical ? " critical" : ""}" data-sh="${r.key}">
     <input type="checkbox" class="sh-tick" aria-label="${r.kind === "move" ? "Moved" : "Got it"}: ${h(r.name)}" title="${r.kind === "move" ? "Moved them" : "Got it"}">
     ${r.image ? `<img class="iv-thumb" src="${h(r.image)}" alt="" loading="lazy">` : '<span class="iv-thumb"></span>'}
     <div class="row-body">${r.kind === "class"
       ? `<button type="button" class="link sh-name sh-open-class" title="Open the class: its products, and how many to keep">${h(r.name)}</button>`
       : shoppingProductId(r)
-      ? `<button type="button" class="link sh-name sh-open" title="Open the product">${h(r.name)}</button>`
-      : `<span class="sh-name">${h(r.name)}</span>`}${meta ? `<div class="meta">${meta}</div>` : ""}</div>
+      ? `<button type="button" class="link sh-name sh-open" title="Open the product">${named}</button>`
+      : `<span class="sh-name">${named}</span>`}${meta ? `<div class="meta">${meta}</div>` : ""}</div>
     ${r.kind === "move" ? "" : `<button type="button" class="sh-crit${r.critical ? " on" : ""}" title="${r.critical ? "Critical: in Focus too (tap: not critical)" : "Make it critical: in Focus too"}"
       aria-pressed="${r.critical}" aria-label="Critical">⚡</button>`}
     ${r.kind === "move" ? "" : `<span class="sh-qty-ctl${r.auto !== undefined && r.need !== r.auto ? " chosen" : ""}"><button type="button" class="sh-less" aria-label="One fewer">−</button>

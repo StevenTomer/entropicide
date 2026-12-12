@@ -1398,6 +1398,9 @@ dialog.show-large:not([open]) { display: none; }
 .sh-qty { min-width: 2.25rem; text-align: center; white-space: nowrap; }
 .sh-qty-ctl.chosen .sh-qty { font-weight: 700; }  /* (more or fewer than its minimum works out to) */
 .sh-crit.on { opacity: 1; filter: none; background: color-mix(in srgb, #f5b400 28%, var(--bg)); border-color: #d99a00; }
+/* Every other row a shade darker, so the eye can follow a name across to its count. In
+   :where() so a row's own colour (chosen, critical) still wins. */
+:where(.iv-row:nth-child(even of .iv-row), .sh-row:nth-child(even of .sh-row)) { background: color-mix(in srgb, var(--text) 4%, transparent); }
 .sh-row.critical { background: color-mix(in srgb, #f5b400 10%, transparent); }
 .sh-critical-head { color: #b07d00; }
 .sh-link { color: var(--accent); }

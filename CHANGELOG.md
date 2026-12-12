@@ -5,6 +5,9 @@ Settings → Troubleshooting.
 
 ## Unreleased
 
+- **Striped lists:** every other row of the inventory and the shopping list is a shade darker,
+  so it's easier to follow a name across to its count. The shopping list shows the brand before
+  the name, as the inventory does.
 - **Product classes, for when any brand will do:** put the brands of baking soda in a class
   “Baking soda” and they're counted together, against one *Keep at least* (for each inventory).
   When there are too few, the class goes on the shopping list, not a brand; scanning any of its

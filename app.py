@@ -1819,7 +1819,7 @@ def shopping_json(rows):
         e = dict(r) | {"critical": bool(r["critical"])}
         p = r["product_id"] and conn.execute("SELECT * FROM products WHERE id = ?", (r["product_id"],)).fetchone()
         if p:
-            e |= {"product": {"name": p["name"], "brand": p["brand"], "unit": p["unit"], "category": p["category"],
+            e |= {"product": {"name": p["name"], "brand": p["brand"], "unit": p["unit"], **with_categories({"category": p["category"]}),
                               "critical": bool(p["critical"]), "url": p["url"], "tags": tags.get(p["id"], []),
                               "image": url_for("product_image", product_id=p["id"], v=p["image_blob_id"]) if p["image_blob_id"] else None}}
         out.append(e)
@@ -1917,8 +1917,10 @@ def codes_of(product_ids):
 
 def items_json(rows):
     codes = codes_of({r["product_id"] for r in rows if r["product_id"]})
-    return with_shared(rows, "item", lambda r: dict(r) | {"used_up": bool(r["used_up"]),
-                                                         "codes": codes.get(r["product_id"], [])})
+    places = places_for([r["id"] for r in rows])
+    return with_shared(rows, "item", lambda r: with_categories(dict(r)) | {"used_up": bool(r["used_up"]),
+                                                                           "codes": codes.get(r["product_id"], []),
+                                                                           **({"places": places[r["id"]]} if r["id"] in places else {})})
 
 
 def products_json(rows):
@@ -1926,7 +1928,7 @@ def products_json(rows):
     tags = thing_tags("products", [r["id"] for r in rows])
     out = []
     for r in rows:
-        p = {k: r[k] for k in r.keys() if k not in ("image_blob_id", "image_mime")}
+        p = with_categories({k: r[k] for k in r.keys() if k not in ("image_blob_id", "image_mime")})
         p["used_up"] = bool(r["used_up"])
         p["codes"] = codes.get(r["id"], [])
         p["tags"] = tags.get(r["id"], [])
@@ -1973,6 +1975,23 @@ def product_url(value):
 # What a product says, and so (copied) its items.
 PRODUCT_COPIED = ("name", "brand", "category", "unit", "used_up", "url")
 
+# Categories: a product (and so its items), or a class, can be in several (Strawberry jam: Sandwiches
+# and Preserves). They're kept in the one category column, a line each (a name is one line), and
+# sent as "categories", with "category" the first of them (for anything wanting just one).
+
+
+def categories_text(value):
+    """A category column's text, from a list of names (or one name)."""
+    names = value if isinstance(value, list) else [value]
+    clean = list(dict.fromkeys(n for n in (" ".join(str(x or "").split())[:200] for x in names) if n))
+    return "\n".join(clean[:30])
+
+
+def with_categories(d):
+    """d (a product, item or class as a dict) with its categories as a list."""
+    names = [c for c in (d.get("category") or "").split("\n") if c]
+    return d | {"categories": names, "category": names[0] if names else ""}
+
 
 def product_fields(data):
     out = {}
@@ -1982,8 +2001,10 @@ def product_fields(data):
             if not value:
                 raise ValueError("Give it a name.")
             out[key] = value
-        elif key in ("brand", "size", "category"):
+        elif key in ("brand", "size"):
             out[key] = str(value or "").strip()[:200]
+        elif key in ("category", "categories"):
+            out["category"] = categories_text(value)
         elif key == "unit":
             out[key] = str(value or "").strip()[:40]
         elif key in ("used_up", "critical"):
@@ -2079,8 +2100,8 @@ def class_fields(data):
             if not value:
                 raise ValueError("Give the class a name.")
             out[key] = value
-        elif key == "category":
-            out[key] = str(value or "").strip()[:200]
+        elif key in ("category", "categories"):
+            out["category"] = categories_text(value)
         elif key == "unit":
             out[key] = str(value or "").strip()[:40] or "each"
         elif key == "critical":
@@ -2109,7 +2130,7 @@ def product_class(class_id, change=False):
 
 def classes_json(rows):
     tags = thing_tags("product_classes", [r["id"] for r in rows])
-    return [dict(r) | {"critical": bool(r["critical"]), "tags": tags.get(r["id"], [])} for r in rows]
+    return [with_categories(dict(r)) | {"critical": bool(r["critical"]), "tags": tags.get(r["id"], [])} for r in rows]
 
 
 def join_class(product_id, class_id):
@@ -2245,6 +2266,72 @@ def lend(item_id, to):
     conn.execute("UPDATE items SET lent_to = ?, lent_on = ?, lend_task_id = ? WHERE id = ?", (to, client_today(), tid, item_id))
 
 
+# A thing in several places (item_places): rows only while it's in two or more; the item's
+# quantity is their sum, and its location_id the first.
+
+def places_for(item_ids):
+    """{item id: [{location_id, quantity, keep_at_least}]}, for those in several places."""
+    ids = list(item_ids) or [0]
+    out = {}
+    for r in db.get_db().execute(f"SELECT * FROM item_places WHERE item_id IN ({marks_for(ids)}) ORDER BY position, location_id", ids):
+        out.setdefault(r["item_id"], []).append({"location_id": r["location_id"], "quantity": r["quantity"],
+                                                 "keep_at_least": r["keep_at_least"]})
+    return out
+
+
+def places_of(item_id):
+    return places_for([item_id]).get(item_id, [])
+
+
+def settle_places(item_id):
+    """After an item's places changed: its quantity is their sum and its place the first; left
+    in one place, it's an ordinary item again (that place's minimum becoming its own, if it had
+    none). Not committed."""
+    conn, rows = db.get_db(), places_of(item_id)
+    if not rows:
+        return
+    if len(rows) == 1:
+        only = rows[0]
+        conn.execute("DELETE FROM item_places WHERE item_id = ?", (item_id,))
+        conn.execute("UPDATE items SET quantity = ?, location_id = ?, keep_at_least = COALESCE(keep_at_least, ?) WHERE id = ?",
+                     (only["quantity"], only["location_id"], only["keep_at_least"], item_id))
+        return
+    conn.execute("UPDATE items SET quantity = ?, location_id = ? WHERE id = ?",
+                 (sum(r["quantity"] for r in rows), rows[0]["location_id"], item_id))
+
+
+def count_number(value, what="A count"):
+    value = float(value or 0)
+    if not 0 <= value <= 1e9:
+        raise ValueError(f"{what} can't be less than nothing.")
+    return value
+
+
+def set_places(item, places):
+    """An item's places, from [{location_id, quantity, keep_at_least}] (the item window): two or
+    more split it; one makes it an ordinary item in that place. Not committed."""
+    if not isinstance(places, list) or not places:
+        raise ValueError("Say where it is.")
+    conn, rows, seen = db.get_db(), [], set()
+    for p in places:
+        loc = int(p.get("location_id") or 0)
+        check_location(item["inventory_id"], loc)
+        if loc in seen:
+            raise ValueError("A place can be listed once.")
+        seen.add(loc)
+        keep = p.get("keep_at_least")
+        rows.append((loc, count_number(p.get("quantity")), None if keep in (None, "") else count_number(keep, "A minimum")))
+    conn.execute("DELETE FROM item_places WHERE item_id = ?", (item["id"],))
+    if len(rows) == 1:
+        loc, quantity, keep = rows[0]
+        conn.execute("UPDATE items SET location_id = ?, quantity = ?, keep_at_least = COALESCE(keep_at_least, ?) WHERE id = ?",
+                     (loc, quantity, keep, item["id"]))
+        return
+    conn.executemany("INSERT INTO item_places (item_id, location_id, quantity, keep_at_least, position) VALUES (?, ?, ?, ?, ?)",
+                     [(item["id"], loc, q, keep, i) for i, (loc, q, keep) in enumerate(rows)])
+    settle_places(item["id"])
+
+
 def item_here(inventory_id, product_id, but=None):
     """The item of a product in an inventory (not in the trash), if there is one."""
     return db.get_db().execute(
@@ -2287,6 +2374,17 @@ def write_item(data, item=None):
             raise ValueError(f"{item['name']} is in that inventory already.")
         if "notes" in fields:
             fields["updated_at"] = utcnow()
+        split = places_of(item_id)
+        if split and ("location_id" in fields or "inventory_id" in fields):
+            # (Moved to one place, or to another inventory: all of it, in one place again.)
+            conn.execute("DELETE FROM item_places WHERE item_id = ?", (item_id,))
+            split = []
+        if split and "quantity" in fields:
+            # (A count for the whole of a thing in several places changes its first place's.)
+            first = split[0]
+            conn.execute("UPDATE item_places SET quantity = ? WHERE item_id = ? AND location_id = ?",
+                         (max(first["quantity"] + fields.pop("quantity") - item["quantity"], 0), item_id, first["location_id"]))
+            settle_places(item_id)
         if fields:
             conn.execute(f"UPDATE items SET {', '.join(f'{k} = ?' for k in fields)} WHERE id = ?", (*fields.values(), item_id))
         if "inventory_id" in fields and fields["inventory_id"] != item["inventory_id"]:
@@ -2302,6 +2400,8 @@ def write_item(data, item=None):
                 sync_product(pid)
     if isinstance(data.get("tags"), list):
         set_tags(item_id, data["tags"])
+    if "places" in data and item is not None:
+        set_places(db.get_db().execute("SELECT * FROM items WHERE id = ?", (item_id,)).fetchone(), data["places"])
     if "lent_to" in data:
         lend(item_id, data["lent_to"])
     set_related("item", item_id, given_ids(data, "related"))
@@ -2331,6 +2431,42 @@ def update_item(item_id):
         return bad(str(e))
     db.get_db().commit()
     return jsonify(items_json([can_see("items", item_id)])[0])
+
+
+@app.post("/api/items/<int:item_id>/move")
+@login_required
+def move_some(item_id):
+    """Moves some of a thing from one of its places to another ({from, to, quantity}: stocking
+    the upstairs fridge from the downstairs one); to a place it isn't in yet, that's a place of
+    its now. A place moved out of keeps its row (at 0, if it's all gone)."""
+    item, data, conn = owned("items", item_id), body(), db.get_db()
+    try:
+        src, dst = int(data.get("from") or 0), int(data.get("to") or 0)
+        n = count_number(data.get("quantity"), "How many")
+        for loc in (src, dst):
+            check_location(item["inventory_id"], loc)
+        rows = places_of(item_id) or ([{"location_id": item["location_id"], "quantity": item["quantity"], "keep_at_least": None}]
+                                      if item["location_id"] else [])
+        have = {r["location_id"]: r for r in rows}
+        if src not in have:
+            raise ValueError("It isn't in that place.")
+        if src == dst or not n:
+            raise ValueError("Say where to, and how many.")
+        n = min(n, have[src]["quantity"])
+        have[src]["quantity"] -= n
+        if dst in have:
+            have[dst]["quantity"] += n
+        else:
+            rows.append({"location_id": dst, "quantity": n, "keep_at_least": None})
+        conn.execute("DELETE FROM item_places WHERE item_id = ?", (item_id,))
+        conn.executemany("INSERT INTO item_places (item_id, location_id, quantity, keep_at_least, position) VALUES (?, ?, ?, ?, ?)",
+                         [(item_id, r["location_id"], r["quantity"], r["keep_at_least"], i) for i, r in enumerate(rows)])
+        settle_places(item_id)
+    except (ValueError, TypeError) as e:
+        conn.rollback()
+        return bad(str(e))
+    conn.commit()
+    return jsonify(item=items_json([can_see("items", item_id)])[0], moved=n)
 
 
 @app.post("/api/items/bulk")
@@ -2412,6 +2548,26 @@ def count_item():
             abort(403)
         if not item["used_up"] and delta < 0:
             return jsonify(kept=True, item=items_json([item])[0])
+        rows = places_of(item["id"])
+        if rows:
+            # In several places: counted at the place given (one of its), else adding goes to its
+            # first place, and using to the one place with some (with several, it asks which).
+            here = {r["location_id"]: r for r in rows}
+            loc = data.get("location_id")
+            loc = int(loc) if loc and int(loc) in here else None
+            if loc is None:
+                some = [r for r in rows if r["quantity"] > 0]
+                if delta < 0 and len(some) > 1:
+                    return jsonify(which=some, item=items_json([item])[0])
+                loc = (some[0] if delta < 0 and some else rows[0])["location_id"]
+            at = here[loc]["quantity"]
+            conn.execute("UPDATE item_places SET quantity = ? WHERE item_id = ? AND location_id = ?",
+                         (max(at + delta, 0), item["id"], loc))
+            settle_places(item["id"])
+            conn.execute("UPDATE items SET updated_at = ? WHERE id = ?", (utcnow(), item["id"]))
+            conn.commit()
+            after = item["quantity"] + max(at + delta, 0) - at
+            return jsonify(item=items_json([can_see("items", item["id"])])[0], before=item["quantity"], after=after, place=loc)
         before = item["quantity"]
         after = max(before + delta, 0)
         conn.execute("UPDATE items SET quantity = ?, updated_at = ? WHERE id = ?", (after, utcnow(), item["id"]))
@@ -2818,9 +2974,14 @@ def update_location(location_id):
 @login_required
 def delete_location(location_id):
     """A place goes, with the places in it; what was in them stays, with no place."""
-    location(location_id)
+    row = location(location_id)
     conn = db.get_db()
+    split = [r[0] for r in conn.execute("SELECT DISTINCT p.item_id FROM item_places p JOIN items i ON i.id = p.item_id "
+                                        "WHERE i.inventory_id = ?", (row["inventory_id"],))]
     conn.execute("DELETE FROM locations WHERE id = ?", (location_id,))
+    # (Things in several places, one of them gone: counted again, and in one place if that's all.)
+    for item_id in split:
+        settle_places(item_id)
     conn.commit()
     return "", 204
 

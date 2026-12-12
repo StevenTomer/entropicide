@@ -116,7 +116,14 @@ venv/bin/python manage.py create-user me --admin      # uses ./data/entropicide.
   of its products' items there, worked out in the browser (inventory.js `classLow`, `lowClasses`;
   shopping.js class rows). `join_class` moves a joining product's minimums to the class. Products
   and classes have tags too (`product_tags`, `class_tags`, from the same `tags`; `set_thing_tags`),
-  which their items show as their own (inventory.js `allTags`).
+  which their items show as their own (inventory.js `allTags`). A product, item or class can be in
+  several categories: the one `category` column holds them a line each (app.py `categories_text`,
+  `with_categories`), sent as `categories` with `category` the first; the browser reads them with
+  `catsOf`. A thing kept in several places has `item_places` rows (only while in two or more:
+  otherwise it's the item's `location_id` and `quantity`, as ever); the item's `quantity` is their
+  sum and `location_id` the first (app.py `settle_places`, `set_places`; `/api/items/count` takes
+  the place, `/api/items/<id>/move`). The browser reads both cases through `placesOf`; a place's own
+  minimum gives Shopping "move" lines and what to buy (`placeShortfall`).
   Barcode lookups (`look_up`) use Open Food Facts, UPCitemdb, and Walmart product pages, found
   through Serper with the user's key, or a pasted link. Walmart's search page refuses programs;
   don't try to get past that. A lookup's picture is fetched only by a server-side token

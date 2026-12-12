@@ -582,6 +582,20 @@ CREATE TABLE IF NOT EXISTS document_tags (
     PRIMARY KEY (document_id, tag_id)
 );
 
+-- A thing kept in several places (Fresca in the upstairs and the downstairs fridge): how many in
+-- each, and optionally a minimum for each. Rows only while it's in two or more: a thing in one
+-- place is just item_data's location_id and quantity, as ever. While there are rows, the item's
+-- quantity is their sum and its location_id the first of them (app.py settle_places). A place
+-- that runs out keeps its row (it's still where the thing lives) until it's taken off.
+CREATE TABLE IF NOT EXISTS item_places (
+    item_id       INTEGER NOT NULL REFERENCES documents(id) ON DELETE CASCADE,
+    location_id   INTEGER NOT NULL REFERENCES locations(id) ON DELETE CASCADE,
+    quantity      REAL NOT NULL DEFAULT 0,
+    keep_at_least REAL,
+    position      REAL NOT NULL DEFAULT 0,
+    PRIMARY KEY (item_id, location_id)
+);
+
 -- Tags on products and product classes (what a thing is: "Gluten free baking mixes"), from
 -- the same tags as documents', so renaming or deleting one in Settings does them too.
 CREATE TABLE IF NOT EXISTS product_tags (

@@ -684,7 +684,7 @@ function openPaper(id) {
       <label>Remind me (days before) <input type="number" min="0" max="365" data-f="remind_days" value="${p.remind_days ?? 30}"></label>
     </div>
     <label title="After this, it's listed under Can be shredded">Keep until <input type="date" data-f="keep_until" value="${h(p.keep_until || "")}"></label>
-    <label>Tags <input data-f="tags" value="${h((p.tags || []).join(", "))}" placeholder="comma, separated"></label>
+    <label>Tags <input class="tags-input" data-f="tags" value="${h((p.tags || []).join(", "))}" placeholder="comma, separated" autocomplete="off"></label>
     <label>Notes <textarea data-f="notes_text" rows="3" placeholder="Policy number, who to call …">${h(textOf(p.notes || ""))}</textarea></label>
     <p class="ii-foot">${mine ? '<button type="button" class="danger pp-delete">Move this document to the trash</button>' : `<span class="muted small">Added by ${h(personName(p.by))}</span>`}</p>`;
   if (!dlg.open) dlg.showModal();

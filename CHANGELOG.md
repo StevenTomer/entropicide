@@ -14,6 +14,15 @@ Settings → Troubleshooting.
   the tags, in every inventory. Tap a tag on a row, or choose one above the list, to see only what
   has it. Class and Category on a product's page are drop-down lists now. The shopping list shows
   tags too.
+- **One thing in several places** (Fresca in two fridges): + Another place in its window. Each
+  place has its own count, and optionally its own minimum; below it, the shopping list says what to
+  move there from its other places (and what to buy if they can't spare enough). By place, it's
+  under each; − asks which place. Things in one place are unchanged.
+- **Several categories:** a product or class can be in more than one (Strawberry jam: Sandwiches
+  and Preserves), chosen from a drop-down list of checkboxes (with a box to find or add one). By
+  category, it's under each.
+- **Tag suggestions:** typing in a Tags box (a thing's, product's, class's or document's) suggests
+  the tags you have that match.
 - **Inventory windows:** tap a thing's picture (in its window) to see it larger; a click outside a
   thing's, product's or class's window closes it.
 - **Inventory's line of places folds away:** tap 📍 above it; on a phone it starts folded, showing

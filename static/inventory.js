@@ -43,8 +43,39 @@ const locationById = (id) => (S.data.locations || []).find((l) => l.id === id);
 const currentInventory = () => inventoryById(IV.inv) || (S.data.inventories || [])[0] || null;
 const invItems = (inv) => (S.data.items || []).filter((i) => i.inventory_id === inv.id);
 const itemHere = (inv, productId) => invItems(inv).find((i) => i.product_id === productId);
-// Low: below its minimum. A product in a class has none of its own: the class is what's low.
-const isLow = (it) => it.used_up && !classOf(it) && it.keep_at_least != null && it.quantity < it.keep_at_least;
+// A thing in several places (Fresca in two fridges): its places, each with its count (and
+// maybe a minimum of its own). In one place (most things), that's the one, from the item.
+const isSplit = (it) => !!it.places?.length;
+const placesOf = (it) => it.places || (it.location_id ? [{ location_id: it.location_id, quantity: it.quantity, keep_at_least: null }] : []);
+const placeOf = (it, locationId) => placesOf(it).find((p) => p.location_id === locationId) || null;
+
+// A place's own minimum (only for a thing in several): what to move there from its other places
+// (what they have over their own minimums, the most first), and what that can't cover (to buy).
+function placeShortfall(it) {
+  const moves = [];
+  let buy = 0;
+  if (!isSplit(it) || !it.used_up) return { moves, buy };
+  const spare = it.places.map((p) => ({ ...p, spare: Math.max(p.quantity - (p.keep_at_least ?? 0), 0) }));
+  for (const p of it.places) {
+    if (p.keep_at_least == null || p.quantity >= p.keep_at_least) continue;
+    let need = p.keep_at_least - p.quantity;
+    for (const from of [...spare].sort((a, b) => b.spare - a.spare)) {
+      if (!need || from.location_id === p.location_id || !from.spare) continue;
+      const n = Math.min(need, from.spare);
+      moves.push({ to: p.location_id, from: from.location_id, n });
+      from.spare -= n;
+      need -= n;
+    }
+    buy += need;
+  }
+  return { moves, buy };
+}
+// How many to buy, by its places' own minimums (what moving between them can't cover).
+const placeBuy = (it) => placeShortfall(it).buy;
+
+// Low: below its minimum, or a place below its own with too few elsewhere to move there. A
+// product in a class has no minimum of its own: the class is what's low.
+const isLow = (it) => it.used_up && !classOf(it) && ((it.keep_at_least != null && it.quantity < it.keep_at_least) || placeBuy(it) > 0);
 // Product classes (any brand of baking soda): kept on hand as one. In an inventory, a class's
 // total is its products' items there, held against that inventory's minimum for it
 // (S.data.class_stock). Counting a product counts toward its class; nothing else changes.
@@ -69,14 +100,16 @@ function lowClasses(invId = null) {
   }).filter(Boolean);
 }
 // What's low (things, and classes): the number on Inventory in the sidebar.
-const lowCount = (invId = null) => (S.data.items || []).filter((i) => (invId === null || i.inventory_id === invId) && isLow(i)).length +
-  lowClasses(invId).length;
+const lowCount = (invId = null) => (S.data.items || []).filter((i) => (invId === null || i.inventory_id === invId) &&
+  (isLow(i) || placeShortfall(i).moves.length)).length + lowClasses(invId).length;
 // A thing's tags: its own, its product's and its class's (Gluten free baking mixes).
 const allTags = (it) => [...new Set([...it.tags, ...((it.product_id && productById(it.product_id)?.tags) || []), ...(classOf(it)?.tags || [])])]
   .sort(natural);
 
 // Low by itself, or one of a class that's low here (for the Low filter, and the row's colour).
-const lowHere = (it) => isLow(it) || (it.used_up && !!classOf(it) && classLow(it.inventory_id, classOf(it)));
+const lowHere = (it) => isLow(it) || placeShortfall(it).moves.length > 0 || (it.used_up && !!classOf(it) && classLow(it.inventory_id, classOf(it)));
+// A place of a thing below its own minimum there.
+const lowAt = (p) => p && p.keep_at_least != null && p.quantity < p.keep_at_least;
 const fmtQty = (n) => (Number.isInteger(n) ? String(n) : String(Math.round(n * 100) / 100));
 const shownUnit = (unit) => (unit && unit !== "each" ? unit : "");  // ("3", not "3 each")
 const qtyText = (it) => `${fmtQty(it.quantity)}${shownUnit(it.unit) ? ` ${it.unit}` : ""}`;
@@ -124,8 +157,11 @@ function placeOptions(inv) {
 const STOCK_CATEGORIES = ["Baking", "Breakfast", "Canned goods", "Cleaning", "Condiments", "Dairy", "Drinks", "Frozen",
   "Fruit", "Grains and pasta", "Meat", "Medicine", "Paper products", "Personal care", "Pet supplies", "Snacks",
   "Spices", "Vegetables"];
+// A product's, item's or class's categories (it can be in several: Strawberry jam is in
+// Sandwiches and Preserves).
+const catsOf = (x) => x?.categories || (x?.category ? [x.category] : []);
 function categoryList(inv) {
-  const own = (S.data.products || []).map((p) => p.category).filter(Boolean);
+  const own = [...(S.data.products || []), ...(S.data.product_classes || [])].flatMap(catsOf);
   return [...new Set([...own, ...(inv?.kind === "home" ? [] : STOCK_CATEGORIES)])].sort(natural);
 }
 
@@ -158,13 +194,67 @@ function chosenValue(t) {
 // Tags (a product's or a class's): typed, comma separated, from the same tags as everything else.
 const splitTags = (text) => text.split(",").map((x) => x.trim()).filter(Boolean);
 function tagsField(attr, tags) {
-  return `<label class="pd-select">Tags <input ${attr}="tags" value="${h((tags || []).join(", "))}" list="iv-tag-list"
-    placeholder="comma, separated (Gluten free baking mixes)" autocomplete="off"></label>
-    <datalist id="iv-tag-list">${(S.data.tags || []).map((t) => `<option value="${h(t.name)}">`).join("")}</datalist>`;
+  return `<label class="pd-select">Tags <input class="tags-input" ${attr}="tags" value="${h((tags || []).join(", "))}"
+    placeholder="comma, separated (Gluten free baking mixes)" autocomplete="off"></label>`;
 }
-const categoryChoices = (inv) => categoryList(inv).map((c) => [c, c]);
-const categorySelect = (attr, inv, value) => pickSelect(attr, "category", categoryChoices(inv), value,
-  { none: "No category", other: "Another category…", ask: "The new category's name" });
+// A drop-down list of checkboxes, to choose several (categories). Each change is a change
+// event from inside it; checkDropChanged gives what's checked then.
+function checkDrop(attr, field, choices, chosen, { none = "None", other = "" } = {}) {
+  const all = [...new Set([...choices, ...chosen])].sort(natural);
+  return `<details class="check-drop" ${attr}="${field}" data-none="${h(none)}"><summary>${h(chosen.join(", ") || none)}</summary>
+    <div class="check-drop-list">${other ? `<input class="check-drop-other" placeholder="${h(other)}" aria-label="${h(other)}" enterkeyhint="done" autocomplete="off">` : ""}
+      <div class="check-drop-boxes">${all.map((c) => `<label class="check"><input type="checkbox" value="${h(c)}" ${chosen.includes(c) ? "checked" : ""}> ${h(c)}</label>`).join("")}</div></div></details>`;
+}
+// What's typed in a check-list's box narrows its list to what has it in.
+document.addEventListener("input", (e) => {
+  if (!e.target.matches?.(".check-drop-other")) return;
+  const typed = e.target.value.trim().toLowerCase();
+  for (const l of e.target.closest(".check-drop").querySelectorAll(".check-drop-boxes label")) l.hidden = !!typed && !l.textContent.toLowerCase().includes(typed);
+});
+// t changed inside a check-list drop-down: the list now checked (a name typed in its last box
+// is added, checked), or null if t isn't in one (or nothing changed).
+function checkDropChanged(t) {
+  const drop = t.closest(".check-drop");
+  if (!drop) return null;
+  if (t.matches(".check-drop-other")) {
+    const name = t.value.trim();
+    t.value = "";
+    if (!name) return null;
+    const box = [...drop.querySelectorAll("input[type=checkbox]")].find((b) => b.value.toLowerCase() === name.toLowerCase());
+    if (box) box.checked = true;
+    else $(".check-drop-boxes", drop).insertAdjacentHTML("afterbegin", `<label class="check"><input type="checkbox" value="${h(name)}" checked> ${h(name)}</label>`);
+    for (const l of drop.querySelectorAll(".check-drop-boxes label")) l.hidden = false;
+  }
+  const chosen = [...drop.querySelectorAll("input[type=checkbox]:checked")].map((b) => b.value).sort(natural);  // (the first: where Shopping lists it)
+  $("summary", drop).textContent = chosen.join(", ") || drop.dataset.none;
+  return chosen;
+}
+// Categories: the check-list, and beside it + New (asks the name, and ticks it).
+const categoryDrop = (attr, inv, chosen) => `<div class="pd-row">${checkDrop(attr, "categories", categoryList(inv), chosen,
+  { none: "No category", other: "Find one, or type a new one and press Enter" })}
+  <button type="button" class="pd-new check-drop-new" title="A new category, for this">+ New</button></div>`;
+// + New beside a check-list: the name asked for goes in as if typed into the list's box (so
+// it's saved as any other change there is).
+document.addEventListener("click", (e) => {
+  const b = e.target.closest?.(".check-drop-new");
+  if (!b) return;
+  const box = $(".check-drop-other", b.parentElement);
+  const name = prompt("The new category's name")?.trim();
+  if (!name || !box) return;
+  box.value = name;
+  box.dispatchEvent(new Event("change", { bubbles: true }));
+});
+// (Enter in a check-list's box adds the name, rather than sending the form it's in; a press
+// elsewhere folds any that's open.)
+document.addEventListener("keydown", (e) => {
+  if (e.key === "Enter" && e.target.matches?.(".check-drop-other")) { e.preventDefault(); e.target.blur(); }
+  // (Escape folds an open check-list, rather than closing the window it's in.)
+  const open = e.key === "Escape" && e.target.closest?.("details.check-drop[open]");
+  if (open) { e.preventDefault(); e.stopPropagation(); open.open = false; $("summary", open).focus(); }
+}, true);
+document.addEventListener("pointerdown", (e) => {
+  for (const d of document.querySelectorAll("details.check-drop[open]")) if (!d.contains(e.target)) d.open = false;
+});
 
 // A wizard's draft, kept as it's typed (so a reload doesn't lose it).
 const loadDraft = (name) => { try { return JSON.parse(load(name, "null")); } catch { return null; } };
@@ -190,6 +280,7 @@ function renderInventory(el) {
   const usesUp = inv.kind !== "home" || items.some((i) => i.used_up), keeps = inv.kind === "home" || items.some((i) => !i.used_up);
   if ((IV.filter === "low" && !usesUp) || (["kept", "lent"].includes(IV.filter) && !keeps)) IV.filter = "";
   const shown = shownItems(inv, items).sort((a, b) => natural(a.name, b.name));
+  const inPlace = placesWithin(IV.place);
   let html = `<div class="notes-bar">
     <div class="cat-chips" role="group" aria-label="Inventory">
       ${all.map((x) => `<button type="button" class="cat-chip${x.id === inv.id ? " on" : ""}" data-inventory="${x.id}">${x.icon ? ownIcon(x.icon, "inventories", x.id) : x.kind === "home" ? "🏠" : "🥫"} ${h(x.name)}</button>`).join("")}
@@ -227,13 +318,19 @@ function renderInventory(el) {
   // of them along the top, to jump to one.
   const groups = new Map();
   if (shown.length) {
-    const key = IV.layout === "places" ? (it) => (it.location_id && locationById(it.location_id) ? placePath(it.location_id) : "")
-      : IV.layout === "categories" ? (it) => classCategory(it)
+    // (By place, a thing in several is under each of them, with its count there.)
+    const key = IV.layout === "places" ? (it) => {
+      const at = placesOf(it).filter((p) => locationById(p.location_id) && (!inPlace || inPlace.has(p.location_id))).map((p) => placePath(p.location_id));
+      return at.length ? at : [""];
+    }
+      : IV.layout === "categories" ? (it) => classCategories(it)
       : (it) => (/[a-z]/i.test(it.name[0] || "") ? it.name[0].toUpperCase() : "#");
+    // (By category, a thing in several is under each.)
     for (const it of shown) {
-      const k = key(it);
-      if (!groups.has(k)) groups.set(k, []);
-      groups.get(k).push(it);
+      for (const k of [key(it)].flat()) {
+        if (!groups.has(k)) groups.set(k, []);
+        groups.get(k).push(it);
+      }
     }
   }
   const keys = [...groups.keys()].sort((a, b) => (a === "") - (b === "") || natural(a, b));
@@ -250,7 +347,9 @@ function renderInventory(el) {
   } else {
     keys.forEach((k, i) => {
       html += `<h2 class="group" id="ivg-${i}">${h(groupName(k))}</h2>` + (IV.layout === "categories"
-        ? classGroupedRows(groups.get(k)) : groups.get(k).map((it) => itemRow(it, IV.layout !== "places")).join(""));
+        ? classGroupedRows(groups.get(k))
+        : groups.get(k).map((it) => itemRow(it, IV.layout !== "places", false, IV.layout === "places" && isSplit(it)
+          ? placesOf(it).find((p) => placePath(p.location_id) === k)?.location_id : undefined)).join(""));
     });
   }
   el.innerHTML = html;
@@ -297,22 +396,26 @@ function wordsTest(query) {
 }
 
 // What the page shows: the filter, a place (and what's in it), and the search box.
+// A place and the places inside it (a Set), or null for none.
+const placesWithin = (id) => id && new Set([id, ...(S.data.locations || []).filter((l) => placePath(l.id).startsWith(placePath(id) + " ›")).map((l) => l.id)]);
+
 function shownItems(inv, items) {
   const q = wordsTest(S.search);
-  const inPlace = IV.place && new Set([IV.place, ...(S.data.locations || []).filter((l) => placePath(l.id).startsWith(placePath(IV.place) + " ›")).map((l) => l.id)]);
+  const inPlace = placesWithin(IV.place);
   return items.filter((it) =>
     (!IV.filter || (IV.filter === "low" ? lowHere(it) : IV.filter === "kept" ? !it.used_up : !!it.lent_to)) &&
-    (!inPlace || inPlace.has(it.location_id)) &&
+    (!inPlace || placesOf(it).some((p) => inPlace.has(p.location_id))) &&
     (!IV.tag || allTags(it).includes(IV.tag)) &&
-    (!q || q([it.name, it.brand, it.category, it.store, classOf(it)?.name || "", ...it.codes, ...allTags(it), placePath(it.location_id), it.lent_to || ""])));
+    (!q || q([it.name, it.brand, ...catsOf(it), it.store, classOf(it)?.name || "", ...it.codes, ...allTags(it), ...placesOf(it).map((p) => placePath(p.location_id)), it.lent_to || ""])));
 }
 
-// By category, a class's products are together, under the class's category (its own, else its
-// first product's here), so its brands aren't scattered across categories.
-function classCategory(it) {
+// The categories a thing is listed under (by category; [""]: none). A class's products are
+// together, under the class's categories (its own, else all its products' here), so its brands
+// aren't scattered across categories.
+function classCategories(it) {
   const cls = classOf(it);
-  if (!cls) return it.category;
-  return cls.category || classItems(it.inventory_id, cls).map((i) => i.category).filter(Boolean).sort(natural)[0] || "";
+  const cats = !cls ? catsOf(it) : catsOf(cls).length ? catsOf(cls) : [...new Set(classItems(it.inventory_id, cls).flatMap(catsOf))];
+  return cats.length ? cats : [""];
 }
 
 // A category's rows: each class's products together (placed by the class's name), under a line
@@ -334,11 +437,15 @@ function classGroupedRows(items) {
   return html;
 }
 
-function itemRow(it, withPlace, inClass = false) {
+function itemRow(it, withPlace, inClass = false, at = undefined) {
   const pic = pictureOf(it);
+  // (A thing in several places: under one of them, its count there; elsewhere, its places.)
+  const here = at !== undefined ? placeOf(it, at) : null;
   const meta = [
-    withPlace && it.location_id ? `<span>${h(placePath(it.location_id))}</span>` : "",
-    !withPlace && it.category && IV.layout !== "categories" ? `<span>${h(it.category)}</span>` : "",
+    here ? `<span class="${lowAt(here) ? "iv-low" : "muted"}">${lowAt(here) ? `Low here: keep ${fmtQty(here.keep_at_least)} · ` : ""}${fmtQty(it.quantity)} in all</span>`
+      : isSplit(it) ? `<span>${it.places.map((p) => `${h(placePath(p.location_id))} <b class="${lowAt(p) ? "iv-low" : ""}">${fmtQty(p.quantity)}</b>`).join(" · ")}</span>`
+      : withPlace && it.location_id ? `<span>${h(placePath(it.location_id))}</span>` : "",
+    !withPlace && catsOf(it).length && IV.layout !== "categories" ? `<span>${h(catsOf(it).join(", "))}</span>` : "",
     it.lent_to ? `<span class="iv-lent">Lent to ${h(it.lent_to)}${it.lent_on ? `, ${h(fmtDate(it.lent_on))}` : ""}</span>` : "",
     isLow(it) ? `<span class="iv-low">Low: keep ${fmtQty(it.keep_at_least)}</span>` : "",
     inClass ? "" : classChip(it),
@@ -349,13 +456,15 @@ function itemRow(it, withPlace, inClass = false) {
     ...allTags(it).map((t) => IV.selecting ? `<span class="tag">${h(t)}</span>`
       : `<button type="button" class="tag iv-tag-pick" data-tag="${h(t)}" title="Only what's tagged ${h(t)}">${h(t)}</button>`),
   ].filter(Boolean).join("");
+  const shownQty = here ? here.quantity : it.quantity;
   const count = it.used_up
     ? `<span class="iv-count-ctl"><button type="button" class="iv-minus" aria-label="One less">−</button>
-        <span class="iv-qty${it.quantity === 0 ? " out" : ""}">${h(qtyText(it))}</span>
+        <span class="iv-qty${shownQty === 0 ? " out" : ""}">${h(qtyText({ ...it, quantity: shownQty }))}</span>
         <button type="button" class="iv-plus" aria-label="One more">+</button></span>`
-    : it.quantity !== 1 ? `<span class="iv-qty">× ${fmtQty(it.quantity)}</span>` : "";
+    : shownQty !== 1 ? `<span class="iv-qty">× ${fmtQty(shownQty)}</span>` : "";
   const chosen = IV.selecting && IV.sel.has(it.id);
-  return `<div class="iv-row${inClass ? " iv-in-class" : ""}${lowHere(it) ? " low" : ""}${chosen ? " chosen" : ""}" data-item="${it.id}">
+  const low = here ? lowAt(here) || (it.keep_at_least != null && isLow(it)) : lowHere(it);
+  return `<div class="iv-row${inClass ? " iv-in-class" : ""}${low ? " low" : ""}${chosen ? " chosen" : ""}" data-item="${it.id}"${here ? ` data-at="${at}"` : ""}>
     ${IV.selecting ? `<input type="checkbox" class="iv-check" ${chosen ? "checked" : ""} aria-label="Choose ${h(it.name)}">` : ""}
     ${pic ? `<img class="iv-thumb" src="${h(pic)}" alt="" loading="lazy">` : '<span class="iv-thumb"></span>'}
     <div class="row-body"><button type="button" class="link iv-open">${it.brand ? `<span class="iv-brand">${h(it.brand)}</span> ` : ""}${h(it.name)}</button>${meta ? `<div class="meta">${meta}</div>` : ""}</div>
@@ -407,15 +516,43 @@ function replaceProduct(p) {
 // Counts some of an item (found by item_id or product_id) in or out of an inventory. Returns
 // the server's answer, after updating what's on screen; says what happened unless quiet.
 async function countIn(found, delta, extra = {}, { quiet = false, inv = currentInventory() } = {}) {
-  const r = await api("POST", "/items/count", { inventory_id: inv.id, delta, ...found, ...extra });
+  let r = await api("POST", "/items/count", { inventory_id: inv.id, delta, ...found, ...extra });
+  if (r?.which) {
+    // (In several places with some in each: which one it came from.)
+    const loc = await choosePlaceOf(r.item, r.which, `${r.item.name}: taken from where?`);
+    if (!loc) return null;
+    r = await api("POST", "/items/count", { inventory_id: inv.id, delta, ...found, ...extra, location_id: loc });
+  }
   if (!r || r.unknown !== undefined || r.kept) return r;
   const wasLow = lowCount();
   replaceItem(r.item);
   if (wasLow !== lowCount() || r.made) await refresh(); else renderList();  // (what's low, so the sidebar and Shopping, changed)
-  if (!quiet) toast(countSaid(r), r.made ? null : () => countIn({ item_id: r.item.id }, r.before - r.after));
+  if (!quiet) toast(countSaid(r), r.made ? null : () => countIn({ item_id: r.item.id }, r.before - r.after, r.place ? { location_id: r.place } : {}));
   return r;
 }
-const countSaid = (r) => (r.made ? `${r.item.name}: ${qtyText(r.item)}, new here` : `${r.item.name}: ${fmtQty(r.before)} → ${qtyText(r.item)}`);
+
+// One of a thing's places (in a small window): its location id, or null if closed.
+function choosePlaceOf(it, places, title) {
+  const dlg = document.createElement("dialog");
+  dlg.className = "iv-wizard choose-place";
+  dlg.innerHTML = `<form method="dialog" class="dlg-head"><h2>${h(title)}</h2><button class="icon" aria-label="Close">✕</button></form>
+    <ul class="plain pr-list">${places.map((p) => `<li><button type="button" class="pr-open" data-loc="${p.location_id}">
+      <span aria-hidden="true">📍</span><span class="pr-name">${h(placePath(p.location_id) || "A place")}
+      <span class="muted small">${fmtQty(p.quantity)} there</span></span></button></li>`).join("")}</ul>`;
+  document.body.append(dlg);
+  closeOnBackdrop(dlg);
+  return new Promise((resolve) => {
+    let chosen = null;
+    dlg.addEventListener("click", (e) => {
+      const b = e.target.closest("[data-loc]");
+      if (b) { chosen = Number(b.dataset.loc); dlg.close(); }
+    });
+    dlg.addEventListener("close", () => { dlg.remove(); resolve(chosen); }, { once: true });
+    dlg.showModal();
+  });
+}
+const countSaid = (r) => (r.made ? `${r.item.name}: ${qtyText(r.item)}, new here`
+  : `${r.item.name}: ${fmtQty(r.before)} → ${qtyText(r.item)}${r.place ? ` (${placePath(r.place)}: ${fmtQty(placeOf(r.item, r.place)?.quantity ?? 0)})` : ""}`);
 
 // The products a barcode, or some typed words, could mean. A code: the one with it (one in
 // this inventory first). Words: names (and brands) with them in, those in this inventory first.
@@ -424,7 +561,7 @@ function productsFor(inv, text) {
   if (all.some((p) => p.codes.includes(text))) return all.filter((p) => p.codes.includes(text)).sort((a, b) => here(a) - here(b)).slice(0, 1);
   const q = wordsTest(text);
   if (!q) return [];
-  return all.filter((p) => q([fullName(p), p.category]))
+  return all.filter((p) => q([fullName(p), ...catsOf(p)]))
     .sort((a, b) => here(a) - here(b) || natural(a.name, b.name)).slice(0, 12);
 }
 
@@ -965,12 +1102,14 @@ async function counterCount(p, place = undefined, qty = 1) {
     }
     if (here && !here.used_up && c.mode === "use") return counterSay(`${p.name} is kept, not used up: nothing taken.`, "bad");
     if (place === undefined) place = Number(load(`inventoryPlace${inv.id}`, "")) || null;
-    const r = await countIn({ product_id: p.id }, (c.mode === "use" ? -1 : 1) * (qty > 0 ? qty : 1), here ? {} : { location_id: place },
+    // (A thing in several places is counted at the place last chosen, when that's one of its.)
+    const r = await countIn({ product_id: p.id }, (c.mode === "use" ? -1 : 1) * (qty > 0 ? qty : 1),
+      !here ? { location_id: place } : place && isSplit(here) && placeOf(here, place) ? { location_id: place } : {},
       { quiet: true, inv }).catch(() => null);
     if (!r?.item) return r?.kept ? counterSay(`${p.name} is kept, not used up: nothing taken.`, "bad") : null;
     const where = r.made && r.item.location_id ? ` (in ${placePath(r.item.location_id)})` : "";
     counterSay(r.made ? `＋ ${r.item.name}: ${qtyText(r.item)}, new here${where}` : `${c.mode === "use" ? "−" : "＋"} ${countSaid(r)}`,
-      r.made ? "new" : "good", { item: r.item.id, delta: r.before - r.after, made: r.made });
+      r.made ? "new" : "good", { item: r.item.id, delta: r.before - r.after, made: r.made, place: r.place });
   } finally { c.busy = false; }
 }
 
@@ -1042,7 +1181,7 @@ async function counterClicked(e) {
       await saveItem(u.item, { deleted: true });
       return counterSay("Undone: taken out again.", "good", null, false);
     }
-    const r = await countIn({ item_id: u.item }, u.delta, {}, { quiet: true, inv: inventoryById(c.inv) }).catch(() => null);
+    const r = await countIn({ item_id: u.item }, u.delta, u.place ? { location_id: u.place } : {}, { quiet: true, inv: inventoryById(c.inv) }).catch(() => null);
     if (r?.item) counterSay(`Undone: ${r.item.name} is ${qtyText(r.item)} again.`, "good", null, false);
   }
 }
@@ -1057,10 +1196,11 @@ const PW = { state: null, photo: null };  // state: the draft; photo: a File tak
 function openProductWizard(start = null) {
   const inv = currentInventory();
   const fresh = start && { step: start.code || start.name || start.link || start.noCode ? 2 : 1, code: start.code || "", name: start.name || "",
-    brand: "", size: "", category: "", unit: "", used_up: inv?.kind !== "home", url: "", picture: "", image: "",
+    brand: "", size: "", categories: [], unit: "", used_up: inv?.kind !== "home", url: "", picture: "", image: "",
     back: !!start.back, looked: false, location: inv ? Number(load(`inventoryPlace${inv.id}`, "")) || null : null };
   PW.state = fresh || loadDraft("productDraft");
   if (!PW.state) return;
+  PW.state.categories ??= PW.state.category ? [PW.state.category] : [];  // (a draft from when there was one)
   PW.photo = null;
   saveDraft("productDraft", PW.state);
   const dlg = wizardDialog("product-wizard", "Add a product");
@@ -1117,14 +1257,14 @@ function drawProductWizard() {
       <p class="pw-buttons"><button type="button" class="link pw-back">← Back</button></p>`;
   } else {
     body = `<p class="pw-summary"><b>${h(s.brand ? `${s.brand} ${s.name}` : s.name)}</b>${s.size ? ` <span class="muted">${h(s.size)}</span>` : ""}</p>
-      <label class="pd-select">Category ${categorySelect("data-w", inv, s.category)}</label>
+      <div class="pd-select">Categories ${categoryDrop("data-w", inv, s.categories)}</div>
       <h3>Counted in</h3>${pickChips("unit", unitList(), s.unit, "Other unit")}
       <h3>It's</h3><div class="iv-chips" data-pick="used_up">
         <button type="button" class="cat-chip${s.used_up ? " on" : ""}" data-value="1">Used up, and bought again</button>
         <button type="button" class="cat-chip${s.used_up ? "" : " on"}" data-value="">Kept (a tool, a ladder)</button></div>
-      ${s.used_up && myClasses().length ? `<label class="pd-select" title="When any brand will do: products in a class are counted together">Class
-        ${pickSelect("data-w", "class_id", classChoices(classesLike(s.name).filter((c) => wordsTest(c.name)?.([s.name]))), s.class_id ? String(s.class_id) : "",
-          { none: "None (this brand only)" })}</label>` : ""}
+      ${s.used_up ? `<div class="pd-select" title="When any brand will do: products in a class are counted together">Class
+        <div class="pd-row">${pickSelect("data-w", "class_id", classChoices(classesLike(s.name).filter((c) => wordsTest(c.name)?.([s.name]))), s.class_id ? String(s.class_id) : "",
+          { none: "None (this brand only)" })}<button type="button" class="pd-new pw-class-new" title="A new class, for this to go in">+ New</button></div></div>` : ""}
       <label class="check pw-critical-row"><input type="checkbox" class="pw-critical" ${s.critical ? "checked" : ""}>
         ⚡ Critical: when it's on the shopping list, it's in Focus too</label>
       ${s.back && inv && placeOptions(inv).length ? `<h3>Where it goes in ${h(inv.name)}</h3>
@@ -1149,6 +1289,8 @@ function productWizardTyped(e) {
 
 async function productWizardChanged(e) {
   const t = e.target;
+  const cats = checkDropChanged(t);
+  if (cats) { PW.state.categories = cats; return saveDraft("productDraft", PW.state); }
   if (t.matches(".pick-select") && t.value === OTHER) {
     const value = chosenValue(t);
     if (value) { PW.state[t.dataset.w] = value; saveDraft("productDraft", PW.state); }
@@ -1216,13 +1358,12 @@ async function productWizardNext() {
   if (s.step === 2) {
     if (!s.name.trim()) { toast("What is it called?"); return $("#product-wizard [data-w=name]")?.focus(); }
     s.step = 3;
-    if (!s.category) s.category = "";
     saveDraft("productDraft", s);
     return drawProductWizard();
   }
   s.saving = true;
   try {
-    let p = await api("POST", "/products", { name: s.name, brand: s.brand, size: s.size, category: s.category, unit: s.unit,
+    let p = await api("POST", "/products", { name: s.name, brand: s.brand, size: s.size, categories: s.categories, unit: s.unit,
       used_up: !!s.used_up, critical: !!s.critical, url: s.url, ...(s.used_up && s.class_id ? { class_id: Number(s.class_id) } : {}), codes: s.code ? [s.code] : [], image_lookup: PW.photo ? undefined : s.image || undefined });
     if (!p) return;
     if (PW.photo) p = (await uploadProductPicture(p.id, PW.photo)) || p;
@@ -1256,6 +1397,17 @@ async function productWizardClicked(e) {
   if (b.classList.contains("pw-photo")) {
     const file = await takePhoto(`A picture of ${s.name || "it"}`);
     if (file && PW.state === s) { PW.photo = file; s.image = ""; drawProductWizard(); }
+    return;
+  }
+  if (b.classList.contains("pw-class-new")) {
+    const name = prompt("A class is products that are all as good as each other (any brand of baking soda).\n\nIts name:", s.name)?.trim();
+    const c = name && await api("POST", "/classes", { name, categories: s.categories || [], unit: s.unit || "each" });
+    if (c && PW.state === s) {
+      S.data.product_classes.push(c);
+      s.class_id = String(c.id);
+      saveDraft("productDraft", s);
+      drawProductWizard();
+    }
     return;
   }
   const chips = b.closest("[data-pick]");
@@ -1412,18 +1564,18 @@ function openProducts() {
   let q = "";
   const draw = () => {
     const test = wordsTest(q);
-    const all = (S.data.products || []).filter((p) => !test || test([fullName(p), p.category, ...p.codes, ...p.tags]));
+    const all = (S.data.products || []).filter((p) => !test || test([fullName(p), ...catsOf(p), ...p.codes, ...p.tags]));
     const where = (p) => (S.data.items || []).filter((i) => i.product_id === p.id).map((i) => inventoryById(i.inventory_id)?.name).filter(Boolean);
-    $(".pr-class-list", dlg).innerHTML = (S.data.product_classes || []).filter((c) => !test || test([c.name, c.category, ...c.tags])).map((c) => {
+    $(".pr-class-list", dlg).innerHTML = (S.data.product_classes || []).filter((c) => !test || test([c.name, ...catsOf(c), ...c.tags])).map((c) => {
       const n = classMembers(c).length;
       return `<li><button type="button" class="pr-class" data-class="${c.id}"><span class="pr-class-icon" aria-hidden="true">🧺</span>
-        <span class="pr-name">${h(c.name)} <span class="muted small">${h([c.category, `${n} product${n === 1 ? "" : "s"}, any will do`, ...c.tags.map((t) => `🏷 ${t}`)].filter(Boolean).join(" · "))}</span></span>
+        <span class="pr-name">${h(c.name)} <span class="muted small">${h([catsOf(c).join(", "), `${n} product${n === 1 ? "" : "s"}, any will do`, ...c.tags.map((t) => `🏷 ${t}`)].filter(Boolean).join(" · "))}</span></span>
       </button></li>`;
     }).join("");
     $(".pr-products", dlg).innerHTML = all.map((p) => `<li><button type="button" class="pr-open" data-product="${p.id}">
         ${p.image ? `<img src="${h(p.image)}" alt="" loading="lazy">` : "<span></span>"}
         <span class="pr-name">${h(fullName(p))}${p.size ? ` <span class="muted small">${h(p.size)}</span>` : ""}
-          <span class="muted small">${h([p.category, where(p).join(", ") || "in no inventory", p.codes.length ? `${p.codes.length} barcode${p.codes.length > 1 ? "s" : ""}` : "no barcode", ...p.tags.map((t) => `🏷 ${t}`)].filter(Boolean).join(" · "))}</span></span>
+          <span class="muted small">${h([catsOf(p).join(", "), where(p).join(", ") || "in no inventory", p.codes.length ? `${p.codes.length} barcode${p.codes.length > 1 ? "s" : ""}` : "no barcode", ...p.tags.map((t) => `🏷 ${t}`)].filter(Boolean).join(" · "))}</span></span>
       </button></li>`).join("") || `<li class="muted">${q ? "None match." : "No products yet."}</li>`;
   };
   dlg.innerHTML = `<form method="dialog" class="dlg-head"><h2>Products</h2><button class="icon" aria-label="Close">✕</button></form>
@@ -1474,7 +1626,7 @@ function openProduct(id, inv = currentInventory()) {
     <div class="pd-url-row"><input id="pd-url" data-f="url" type="url" value="${h(p.url || "")}" placeholder="https://www.walmart.com/ip/…">
       ${shopSearchLinks(p)}</div>
     ${p.url ? `<p class="small"><a href="${h(p.url)}" target="_blank" rel="noopener noreferrer">Open its page ↗</a></p>` : ""}
-    <label class="pd-select">Category ${categorySelect("data-f", inv, p.category)}</label>
+    <div class="pd-select">Categories ${categoryDrop("data-f", inv, catsOf(p))}</div>
     <h3>Counted in</h3>${pickChips("unit", unitList(), p.unit, "Other unit").replaceAll("data-w=", "data-f=")}
     <label class="check"><input type="checkbox" data-f="used_up" ${p.used_up ? "checked" : ""}> Used up, and bought again (else it's kept)</label>
     ${p.used_up ? classField(p) : ""}
@@ -1490,11 +1642,14 @@ function openProduct(id, inv = currentInventory()) {
     if (!r) return;
     replaceProduct(r);
     // (Its items say what it says: fetch them again when that's changed.)
-    if (["name", "brand", "category", "unit", "used_up", "url", "class_id"].some((k) => k in changes)) await refresh();
-    if (!("name" in changes || "brand" in changes || "size" in changes || "url" in changes) || "url" in changes) openProduct(id, inv);
+    if (["name", "brand", "categories", "unit", "used_up", "url", "class_id"].some((k) => k in changes)) await refresh();
+    // (Not redrawn for what's typed, nor while choosing categories, which stays open.)
+    // (Nor once it's closed: a click outside, just after a change, saves it and closes the window.)
+    if (!["name", "brand", "size", "categories"].some((k) => k in changes) && dlg.open) openProduct(id, inv);
   };
   dlg.onchange = async (e) => {
-    const t = e.target, f = t.dataset.f;
+    const t = e.target, f = t.dataset.f, cats = checkDropChanged(t);
+    if (cats) return saveProduct({ categories: cats });
     if (!f) return;
     if (f === "tags") return saveProduct({ tags: splitTags(t.value) });
     if (f === "class_id") {
@@ -1511,6 +1666,7 @@ function openProduct(id, inv = currentInventory()) {
     if (!b) return;
     if (b.classList.contains("pd-code-view")) return showLarge(barcodeSvg(b.dataset.code), fullName(p));
     if (b.classList.contains("pd-class-open")) { dlg.close(); return openClass(p.class_id, inv); }
+    if (b.classList.contains("pd-class-new")) return newClass(p, inv);
     const chips = b.closest("[data-pick]");
     if (chips && b.dataset.value !== undefined) return saveProduct({ [chips.dataset.pick]: b.dataset.value });
     if (b.classList.contains("pd-photo")) {
@@ -1561,8 +1717,9 @@ function classChoices(first = []) {
     .map((c) => [String(c.id), `🧺 ${className(c)}`]);
 }
 function classField(p) {
-  return `<label class="pd-select" title="When any brand will do: products in a class are counted together">Class
-    ${pickSelect("data-f", "class_id", classChoices(), p.class_id ? String(p.class_id) : "", { none: "None (this brand only)", other: "+ New class…" })}</label>
+  return `<div class="pd-select" title="When any brand will do: products in a class are counted together">Class
+    <div class="pd-row">${pickSelect("data-f", "class_id", classChoices(), p.class_id ? String(p.class_id) : "", { none: "None (this brand only)" })}
+      <button type="button" class="pd-new pd-class-new" title="A new class, with this in it">+ New</button></div></div>
     ${p.class_id && classById(p.class_id) ? '<p class="small"><button type="button" class="link pd-class-open">Open the class</button></p>' : ""}`;
 }
 
@@ -1578,7 +1735,7 @@ async function newClass(p, inv) {
   const name = prompt("A class is products that are all as good as each other (any brand of baking soda): they're counted together.\n\nIts name:",
     p ? p.name : "")?.trim();
   if (!name) return;
-  const c = await api("POST", "/classes", { name, ...(p ? { category: p.category, unit: p.unit || "each", products: [p.id] } : {}) });
+  const c = await api("POST", "/classes", { name, ...(p ? { categories: catsOf(p), unit: p.unit || "each", products: [p.id] } : {}) });
   if (!c) return;
   await refresh();
   $("#product-dialog")?.open && $("#product-dialog").close();
@@ -1633,24 +1790,25 @@ function openClass(id, inv = currentInventory()) {
       productLine(p, `<button type="button" class="link cl-add" data-product="${p.id}">+ Add</button>`)).join("")}</ul>` : ""}
     <input class="cl-find" placeholder="+ Add a product: find it by name" aria-label="Add a product to the class">
     <ul class="plain pr-list cl-found"></ul>
-    <label class="pd-select">Category ${categorySelect("data-c", inv, c.category)}</label>
+    <div class="pd-select">Categories ${categoryDrop("data-c", inv, catsOf(c))}</div>
     ${tagsField("data-c", c.tags)}
     <h3>Counted in</h3>${pickChips("unit", unitList(), c.unit, "Other unit")}
     <label class="check"><input type="checkbox" data-c="critical" ${c.critical ? "checked" : ""}> ⚡ Critical: when it's on the shopping list, it's in Focus too</label>
     <p class="ii-foot">${mine ? '<button type="button" class="danger cl-delete">Delete the class</button>' : ""}</p>`;
-  if (!mine) for (const x of dlg.querySelectorAll("[data-c], [data-pick] button, [data-pick] input")) x.disabled = true;
+  if (!mine) for (const x of dlg.querySelectorAll("[data-c], [data-pick] button, [data-pick] input, .check-drop input, .pd-new")) x.disabled = true;
   const saveClass = async (changes) => {
     const r = await api("PATCH", `/classes/${id}`, changes);
     if (!r) return;
     S.data.product_classes = S.data.product_classes.map((x) => (x.id === id ? r : x));
     render();
-    openClass(id, inv);
+    if (!("categories" in changes) && dlg.open) openClass(id, inv);  // (the categories' list stays open, to choose more)
   };
   const join = async (productId, classId) => {
     if (await api("PATCH", `/products/${productId}`, { class_id: classId })) { await refresh(); openClass(id, inv); }
   };
   dlg.onchange = (e) => {
-    const t = e.target;
+    const t = e.target, cats = checkDropChanged(t);
+    if (cats) return saveClass({ categories: cats });
     if (t.dataset.cf) return saveClassStock(c, Number(t.closest(".cl-stock").dataset.inv), t.closest(".cl-stock"));
     if (t.dataset.c === "tags") return saveClass({ tags: splitTags(t.value) });
     if (t.dataset.c) {
@@ -1714,18 +1872,19 @@ function openItem(id) {
       <button class="icon" aria-label="Close">✕</button></form>
     <p class="small">${p ? '<button type="button" class="link ii-product">Edit product (name, picture, barcodes, unit) …</button>' : ""}
       ${it.url ? ` · <a href="${h(it.url)}" target="_blank" rel="noopener noreferrer">Its page ↗</a>` : ""}</p>
-    <div class="ii-count"><span class="ii-place-head" id="ii-count-head">${it.used_up ? "How many left" : "How many"}${shownUnit(it.unit) ? ` (${h(it.unit)})` : ""}</span>
+    ${isSplit(it) ? `<div class="ii-count"><span class="ii-place-head">${it.used_up ? "How many left" : "How many"}, in all</span>
+      <b class="ii-total">${h(qtyText(it))}</b></div>` : `<div class="ii-count"><span class="ii-place-head" id="ii-count-head">${it.used_up ? "How many left" : "How many"}${shownUnit(it.unit) ? ` (${h(it.unit)})` : ""}</span>
       <span class="ii-stepper"><button type="button" class="ii-less" aria-label="One less">−</button>
         <input type="number" data-f="quantity" min="0" step="any" inputmode="decimal" value="${fmtQty(it.quantity)}" aria-labelledby="ii-count-head">
-        <button type="button" class="ii-more" aria-label="One more">+</button></span></div>
-    <div class="ii-place"><span class="ii-place-head">Place</span>${placeField(inv, it.location_id, 'data-f="location_id"')}</div>
+        <button type="button" class="ii-more" aria-label="One more">+</button></span></div>`}
+    ${placesFields(it, inv)}
     ${it.used_up && classOf(it) ? classStockFields(it) : it.used_up ? `<div class="two">
-      <label title="Below this, it goes on the shopping list">Keep at least <input type="number" data-f="keep_at_least" min="0" step="any" value="${it.keep_at_least ?? ""}" placeholder="none"></label>
+      <label title="Below this, it goes on the shopping list">Keep at least${isSplit(it) ? " (in all)" : ""} <input type="number" data-f="keep_at_least" min="0" step="any" value="${it.keep_at_least ?? ""}" placeholder="none"></label>
       <label title="How many to buy back up to (else the minimum)">Buy back up to <input type="number" data-f="restock_to" min="0" step="any" value="${it.restock_to ?? ""}" placeholder="the minimum"></label>
     </div>` : `<div class="ii-lend">${it.lent_to
       ? `Lent to <b>${h(it.lent_to)}</b>${it.lent_on ? ` on ${h(fmtDate(it.lent_on))}` : ""}. <button type="button" class="ii-returned">It's back</button>`
       : `<button type="button" class="ii-lend-btn">Lend it…</button>`}</div>`}
-    <label>Tags <input data-f="tags" value="${h(it.tags.join(", "))}" placeholder="comma, separated"></label>
+    <label>Tags <input class="tags-input" data-f="tags" value="${h(it.tags.join(", "))}" placeholder="comma, separated" autocomplete="off"></label>
     ${allTags(it).filter((t) => !it.tags.includes(t)).length ? `<p class="muted small">And from its product or class (change them there):
       ${allTags(it).filter((t) => !it.tags.includes(t)).map((t) => `<span class="tag">${h(t)}</span>`).join(" ")}</p>` : ""}
     <div class="cb-filing ii-papers"><span class="ii-place-head">Documents</span>
@@ -1740,6 +1899,32 @@ function openItem(id) {
   if (!canChange(it)) for (const c of dlg.querySelectorAll("input, select, .ii-foot button, .ii-lend button")) c.disabled = true;
   if (!dlg.open) dlg.showModal();
 }
+
+// Where it is: one place (most things), with + Another place; or, kept in several, each with
+// its count, − / +, its own minimum (optional), ✕, and Move some….
+function placesFields(it, inv) {
+  if (!isSplit(it)) {
+    return `<div class="ii-place"><span class="ii-place-head">Place</span>${placeField(inv, it.location_id, 'data-f="location_id"')}</div>
+      ${it.location_id ? `<p class="small ii-pl-actions"><button type="button" class="link ii-pl-add">+ Another place</button>
+        <span class="muted">(some kept somewhere else too: a second fridge)</span></p>` : ""}`;
+  }
+  return `<div class="ii-places"><span class="ii-place-head">Places</span>
+    ${it.places.map((p) => `<div class="ii-pl${lowAt(p) ? " low" : ""}" data-loc="${p.location_id}">
+      <span class="ii-pl-name">${h(placePath(p.location_id) || "A place")}${lowAt(p) ? ' <span class="iv-low small">Low here</span>' : ""}</span>
+      <span class="ii-stepper"><button type="button" class="ii-pl-less" aria-label="One less here">−</button>
+        <input type="number" data-pq min="0" step="any" inputmode="decimal" value="${fmtQty(p.quantity)}" aria-label="How many here">
+        <button type="button" class="ii-pl-more" aria-label="One more here">+</button></span>
+      ${it.used_up ? `<label class="ii-pl-keep" title="Below this here, some are moved here from its other places (or, with too few, it's bought)">Keep
+        <input type="number" data-pk min="0" step="any" value="${p.keep_at_least ?? ""}" placeholder="—"></label>` : ""}
+      <button type="button" class="icon ii-pl-del" title="Not kept here any more" aria-label="Not kept here any more">✕</button></div>`).join("")}
+    <p class="small ii-pl-actions"><button type="button" class="link ii-pl-add">+ Another place</button> ·
+      <button type="button" class="link ii-pl-move">Move some…</button></p></div>`;
+}
+
+// The places in the item window, as the server takes them.
+const placesInWindow = (dlg) => [...dlg.querySelectorAll(".ii-pl")].map((row) => ({
+  location_id: Number(row.dataset.loc), quantity: Number($("[data-pq]", row).value) || 0,
+  keep_at_least: $("[data-pk]", row)?.value === "" || !$("[data-pk]", row) ? null : Number($("[data-pk]", row).value) }));
 
 // For one of a class: the class's minimum in this inventory (any of its products will do).
 function classStockFields(it) {
@@ -1787,6 +1972,7 @@ async function itemChanged(e) {
     return;
   }
   if (t.dataset.cf) return saveClassStock(classOf(it), it.inventory_id, t.closest(".ii-class"));
+  if (t.matches("[data-pq], [data-pk]")) return saveItem(id, { places: placesInWindow($("#item-dialog")) });
   const f = t.dataset.f;
   if (!f) return;
   const value = f === "tags" ? t.value.split(",").map((x) => x.trim()).filter(Boolean)
@@ -1814,6 +2000,41 @@ async function itemClicked(e) {
   if (b.classList.contains("ii-less") || b.classList.contains("ii-more")) {
     return saveItem(id, { quantity: Math.max(0, it.quantity + (b.classList.contains("ii-more") ? 1 : -1)) });
   }
+  const row = b.closest(".ii-pl"), loc = row && Number(row.dataset.loc), inv = inventoryById(it.inventory_id);
+  if (b.matches(".ii-pl-less, .ii-pl-more")) {
+    await countIn({ item_id: id }, b.classList.contains("ii-pl-more") ? 1 : -1, { location_id: loc }, { quiet: true, inv });
+    return openItem(id);
+  }
+  if (b.classList.contains("ii-pl-add")) {
+    const where = await pickPlace(inv, null, { title: `Another place for ${it.name}`, none: false });
+    if (!where) return;
+    if (placeOf(it, where)) return toast("It's kept there already.");
+    return saveItem(id, { places: [...placesOf(it), { location_id: where, quantity: 0, keep_at_least: null }] });
+  }
+  if (b.classList.contains("ii-pl-del")) {
+    const gone = placeOf(it, loc), others = placesOf(it).filter((p) => p.location_id !== loc);
+    // (What's there goes to another of its places: the one left, or the one chosen.)
+    let to = others[0];
+    if (gone.quantity && others.length > 1) {
+      const chosen = await choosePlaceOf(it, others, `${fmtQty(gone.quantity)} ${it.name} from ${placePath(loc)} go where?`);
+      if (!chosen) return;
+      to = others.find((p) => p.location_id === chosen);
+    }
+    return saveItem(id, { places: others.map((p) => (p === to ? { ...p, quantity: p.quantity + gone.quantity } : p)) });
+  }
+  if (b.classList.contains("ii-pl-move")) {
+    const some = it.places.filter((p) => p.quantity > 0);
+    if (!some.length) return toast(`There's no ${it.name} in any of its places to move.`);
+    const from = some.length === 1 ? some[0].location_id : await choosePlaceOf(it, some, "Move some from where?");
+    if (!from) return;
+    const to = await choosePlaceOf(it, it.places.filter((p) => p.location_id !== from), `From ${placePath(from)} to where?`);
+    if (!to) return;
+    const n = Number(prompt(`How many to move from ${placePath(from)} to ${placePath(to)}?`, fmtQty(placeOf(it, from).quantity)));
+    if (!(n > 0)) return;
+    const r = await api("POST", `/items/${id}/move`, { from, to, quantity: n });
+    if (r?.item) { replaceItem(r.item); render(); openItem(id); toast(`Moved ${fmtQty(r.moved)} to ${placePath(to)}.`); }
+    return;
+  }
   if (b.classList.contains("ii-class-open")) { $("#item-dialog").close(); return openClass(classOf(it).id, inventoryById(it.inventory_id)); }
   if (b.classList.contains("ii-product")) { $("#item-dialog").close(); return openProduct(it.product_id, inventoryById(it.inventory_id)); }
   if (b.classList.contains("ii-lend-btn")) {
@@ -1840,7 +2061,7 @@ function openPlaces() {
       <p class="muted small">Where things are, inside one another: a room, a shelf in it, a bin on the shelf. Each can have a QR
         label (<em>Label</em>): scanning it with a phone shows what's there.</p>
       <ul class="plain iv-place-list">${placeOptions(inv).map(([id, , depth]) => {
-        const l = locationById(id), count = invItems(inv).filter((i) => i.location_id === id).length;
+        const l = locationById(id), count = invItems(inv).filter((i) => placeOf(i, id)).length;
         return `<li data-place="${id}" style="--depth: ${depth}">
           <span class="pl-branch" aria-hidden="true">${depth ? "└" : "▪"}</span>
           <input class="pl-name" value="${h(l.name)}" aria-label="Name">
@@ -2056,7 +2277,9 @@ function bindInventory() {
     if (b.classList.contains("iv-class")) return openClass(Number(b.dataset.class), inv);
     if (row && b.classList.contains("iv-product")) return openProduct(itemById(Number(row.dataset.item)).product_id, inv);
     if (row && (b.classList.contains("iv-minus") || b.classList.contains("iv-plus"))) {
-      return countIn({ item_id: Number(row.dataset.item) }, b.classList.contains("iv-plus") ? 1 : -1);
+      const it = itemById(Number(row.dataset.item));
+      const at = Number(row.dataset.at) || (IV.place && placeOf(it, IV.place) ? IV.place : null);
+      return countIn({ item_id: it.id }, b.classList.contains("iv-plus") ? 1 : -1, at && isSplit(it) ? { location_id: at } : {});
     }
   });
   // ("toggle" doesn't bubble: caught on the way down.)
@@ -2108,6 +2331,8 @@ async function moveChosen(inv) {
   const n = IV.sel.size;
   const id = await pickPlace(inv, Number(load(`inventoryPlace${inv.id}`, "")) || null, { title: `Move ${n} thing${n > 1 ? "s" : ""} to`, go: "Move here" });
   if (id === undefined) return;
+  const split = [...IV.sel].map(itemById).filter((it) => it && isSplit(it));
+  if (split.length && !confirm(`${split.map((it) => it.name).join(", ")} ${split.length > 1 ? "are" : "is"} kept in several places: move all of ${split.length > 1 ? "them" : "it"} to ${id ? placePath(id) : "no place"}?`)) return;
   if (!(await changeChosen({ location_id: id }))) return;
   IV.selecting = false;
   IV.sel.clear();

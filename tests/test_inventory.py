@@ -405,3 +405,76 @@ def test_moving_and_trashing_several(app, pantry):
     assert bulk({"deleted": True}).status_code == 200 and set(items(ann)) == {"Oats"}
     assert bulk({"deleted": False}).status_code == 200 and set(items(ann)) == {"Rice", "Beans", "Oats"}
     assert bulk({"quantity": 5}).status_code == 400  # (only moving and the trash)
+
+
+def test_a_product_in_several_categories(pantry):
+    """Strawberry jam: Sandwiches and Preserves. Its items, and a class, have them too; one
+    category alone (as before) is still a category."""
+    ann, inv = pantry
+    jam = count(ann, inv, code="0777", delta=1, name="Strawberry jam", category="Sandwiches").get_json()["item"]
+    assert (jam["category"], jam["categories"]) == ("Sandwiches", ["Sandwiches"])
+    p = ann.patch(f"/api/products/{jam['product_id']}", json={"categories": ["Sandwiches", " Preserves ", "", "Sandwiches"]},
+                  headers=H).get_json()
+    assert (p["categories"], p["category"]) == (["Sandwiches", "Preserves"], "Sandwiches")
+    assert items(ann)["Strawberry jam"]["categories"] == ["Sandwiches", "Preserves"]
+    # A name is one line (a line break can't split it into two).
+    p = ann.patch(f"/api/products/{jam['product_id']}", json={"categories": ["Jams\nand jellies"]}, headers=H).get_json()
+    assert p["categories"] == ["Jams and jellies"]
+    cls = ann.post("/api/classes", json={"name": "Jam", "categories": ["Preserves", "Breakfast"]}, headers=H).get_json()
+    assert cls["categories"] == ["Preserves", "Breakfast"]
+    assert ann.patch(f"/api/classes/{cls['id']}", json={"categories": []}, headers=H).get_json()["categories"] == []
+    assert ann.patch(f"/api/products/{jam['product_id']}", json={"category": ""}, headers=H).get_json()["categories"] == []
+
+
+def test_one_thing_in_several_places(app, pantry):
+    """Fresca in the upstairs and the downstairs fridge: one thing, its count split by place,
+    each place with its own count (and, if wanted, its own minimum)."""
+    ann, inv = pantry
+    up, down, garage = (ann.post("/api/locations", json={"inventory_id": inv, "name": n}, headers=H).get_json()["id"]
+                        for n in ("Upstairs fridge", "Downstairs fridge", "Garage"))
+    fresca = count(ann, inv, code="0888", delta=4, name="Fresca", location_id=up).get_json()["item"]
+    fid = fresca["id"]
+    # In one place, nothing's new: a place given for counting is ignored, as ever.
+    assert count(ann, inv, item_id=fid, delta=1, location_id=down).get_json()["after"] == 5
+    assert "places" not in items(ann)["Fresca"]
+    # Split from its window: 3 upstairs, 2 downstairs (keeping at least 2 there).
+    it = ann.patch(f"/api/items/{fid}", json={"places": [{"location_id": up, "quantity": 3},
+                                                          {"location_id": down, "quantity": 2, "keep_at_least": 2}]}, headers=H).get_json()
+    assert (it["quantity"], it["location_id"]) == (5, up)
+    assert it["places"] == [{"location_id": up, "quantity": 3, "keep_at_least": None},
+                            {"location_id": down, "quantity": 2, "keep_at_least": 2}]
+    # Counted at a place; adding with no place goes to its first; using with no place asks which.
+    r = count(ann, inv, item_id=fid, delta=-1, location_id=down).get_json()
+    assert (r["before"], r["after"], r["place"]) == (5, 4, down)
+    assert count(ann, inv, code="0888", delta=2).get_json()["place"] == up
+    r = count(ann, inv, item_id=fid, delta=-1).get_json()
+    assert [p["location_id"] for p in r["which"]] == [up, down] and items(ann)["Fresca"]["quantity"] == 6
+    # A place that runs out keeps its row; using then takes from the one with some.
+    count(ann, inv, item_id=fid, delta=-5, location_id=down)
+    assert [p["quantity"] for p in items(ann)["Fresca"]["places"]] == [5, 0]
+    assert count(ann, inv, item_id=fid, delta=-1).get_json()["place"] == up
+    # Moving some: to a place it's in, and to a new one (a third place).
+    r = ann.post(f"/api/items/{fid}/move", json={"from": up, "to": down, "quantity": 3}, headers=H).get_json()
+    assert [p["quantity"] for p in r["item"]["places"]] == [1, 3]
+    r = ann.post(f"/api/items/{fid}/move", json={"from": down, "to": garage, "quantity": 9}, headers=H).get_json()
+    assert r["moved"] == 3 and [(p["location_id"], p["quantity"]) for p in r["item"]["places"]] == [(up, 1), (down, 0), (garage, 3)]
+    assert ann.post(f"/api/items/{fid}/move", json={"from": down, "to": down, "quantity": 1}, headers=H).status_code == 400
+    # A place deleted: counted again; one place left, it's an ordinary item (that place's
+    # minimum its own).
+    ann.delete(f"/api/locations/{garage}", headers=H)
+    it = items(ann)["Fresca"]
+    assert (it["quantity"], [p["location_id"] for p in it["places"]]) == (1, [up, down])
+    it = ann.patch(f"/api/items/{fid}", json={"places": [{"location_id": down, "quantity": 1, "keep_at_least": 2}]}, headers=H).get_json()
+    assert ("places" in it, it["location_id"], it["quantity"], it["keep_at_least"]) == (False, down, 1, 2)
+    assert rows(app, "SELECT COUNT(*) AS n FROM item_places") == [{"n": 0}]
+    # Moved somewhere as a whole (Move to…), a split thing is all in that one place.
+    ann.patch(f"/api/items/{fid}", json={"places": [{"location_id": up, "quantity": 2}, {"location_id": down, "quantity": 2}]}, headers=H)
+    it = ann.patch(f"/api/items/{fid}", json={"location_id": up}, headers=H).get_json()
+    assert ("places" in it, it["location_id"], it["quantity"]) == (False, up, 4)
+    # Nonsense refused: another inventory's place, a place twice, a negative count.
+    other = ann.post("/api/inventories", json={"name": "Cabin"}, headers=H).get_json()["id"]
+    cabin = ann.post("/api/locations", json={"inventory_id": other, "name": "Shed"}, headers=H).get_json()["id"]
+    for bad_places in ([{"location_id": up, "quantity": 1}, {"location_id": cabin, "quantity": 1}],
+                       [{"location_id": up, "quantity": 1}, {"location_id": up, "quantity": 1}],
+                       [{"location_id": up, "quantity": -1}, {"location_id": down, "quantity": 1}]):
+        assert ann.patch(f"/api/items/{fid}", json={"places": bad_places}, headers=H).status_code == 400

@@ -241,6 +241,11 @@ body.is-dragging-link .link-end { display: block; }
 }
 #suggest div { display: flex; justify-content: space-between; gap: 1rem; padding: 0.375rem 0.625rem; border-radius: 0.3125rem; cursor: pointer; }
 #suggest div.on, #suggest div:hover { background: var(--hover); }
+/* Tags suggested under a Tags box, as one's typed. */
+#tag-suggest { position: fixed; z-index: 30; max-width: 90vw; background: var(--bg); border: 1px solid var(--line); border-radius: 0.5rem;
+  box-shadow: 0 0.375rem 1.5rem rgba(0, 0, 0, .15); padding: 0.25rem; }
+#tag-suggest div { padding: 0.375rem 0.625rem; border-radius: 0.3125rem; cursor: pointer; white-space: nowrap; }
+#tag-suggest div.on, #tag-suggest div:hover { background: var(--hover); }
 #quick-add-input { padding: 0.5625rem 0.75rem; background: transparent; }  /* (shows the compass behind) */
 #quick-when { padding: 0.25rem 0.75rem 0; }
 #tag-bar { padding: 0 1.25rem; display: flex; flex-wrap: wrap; gap: 0.375rem; }
@@ -1174,10 +1179,37 @@ dialog.iv-wizard { width: min(32rem, calc(100vw - 1rem)); }
 .cl-found:empty { display: none; }
 .cl-find { width: 100%; margin-top: 0.5rem; }
 .ii-class { margin: 0.5rem 0; }
+/* A thing in several places: each place's row in its window (count, its own minimum, ✕). */
+.ii-places { margin: 0.5rem 0; }
+.ii-pl { display: flex; flex-wrap: wrap; gap: 0.375rem 0.75rem; align-items: center; padding: 0.375rem 0; border-bottom: 1px solid var(--line); }
+.ii-pl-name { flex: 1 1 7rem; min-width: 0; }
+.ii-pl .ii-stepper input { width: 3.5rem; flex: none; }
+.ii-pl-keep { display: flex; gap: 0.375rem; align-items: center; margin: 0; font-size: 0.875rem; }
+.ii-pl-keep input { width: 3.5rem; }
+.ii-pl-actions { margin: 0.375rem 0; }
+.choose-place .pr-open > span:first-child { display: grid; place-items: center; font-size: 1.25rem; }
 /* A drop-down (category, class) on a product's, a class's and Add a product's pages. */
 .pd-select { display: flex; flex-direction: column; gap: 0.25rem; margin-top: 0.75rem; font-weight: 600; }
 .pd-select select { font-weight: normal; max-width: 100%; }
 .pd-select input { font-weight: normal; }
+/* A drop-down list of checkboxes (categories): the chosen ones on its line, the list below it. */
+.check-drop { position: relative; font-weight: normal; }
+/* A drop-down with + New beside it (categories, class). */
+.pd-row { display: flex; gap: 0.5rem; align-items: stretch; }
+.pd-row > .check-drop, .pd-row > select { flex: 1; min-width: 0; }
+.pd-new { flex-shrink: 0; font-weight: normal; white-space: nowrap; }
+.check-drop > summary { list-style: none; cursor: pointer; padding: 0.4375rem 2rem 0.4375rem 0.625rem; border: 1px solid var(--line);
+  border-radius: 0.375rem; background: var(--bg); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; position: relative; }
+.check-drop > summary::-webkit-details-marker { display: none; }
+.check-drop > summary::after { content: "▾"; position: absolute; right: 0.625rem; top: 50%; transform: translateY(-50%); color: var(--muted); }
+.check-drop[open] > summary::after { content: "▴"; }
+.check-drop-list { position: absolute; z-index: 5; left: 0; right: 0; top: calc(100% + 2px);
+  background: var(--bg); border: 1px solid var(--line); border-radius: 0.375rem; box-shadow: 0 6px 18px rgba(0, 0, 0, 0.18); padding: 0.25rem 0; }
+.check-drop-boxes { max-height: 14rem; overflow-y: auto; }
+.check-drop-boxes label[hidden] { display: none; }
+.check-drop-list label.check { display: flex; gap: 0.5rem; align-items: center; padding: 0.3125rem 0.625rem; margin: 0; cursor: pointer; }
+.check-drop-list label.check:hover { background: var(--panel); }
+.check-drop-other { width: calc(100% - 1.25rem); margin: 0.25rem 0.625rem; }
 .iv-tag { max-width: 12rem; }
 .ii-class p { margin: 0.25rem 0; }
 .iv-class { font-size: inherit; text-align: left; }

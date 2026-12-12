@@ -5246,6 +5246,83 @@ function bindSuggest() {
   });
 }
 
+// ---- tag suggestions in Tags boxes ----------------------------------------
+// A Tags box (class tags-input: comma separated) suggests the tags there are as the one at the
+// cursor is typed: ↑ ↓ to choose, Tab or Enter (or a tap) to take it, Escape to put them away.
+
+const tagSuggest = { input: null, items: [], pick: 0 };
+
+// The tag being typed: where it starts and ends in the box, and what's typed of it.
+function tagAtCursor(input) {
+  const v = input.value, at = input.selectionStart ?? v.length;
+  const start = v.lastIndexOf(",", at - 1) + 1, comma = v.indexOf(",", at);
+  return { start, end: comma < 0 ? v.length : comma, typed: v.slice(start, at).trim() };
+}
+
+function updateTagSuggest(input) {
+  const { typed } = tagAtCursor(input), low = typed.toLowerCase();
+  const have = new Set(input.value.split(",").map((x) => x.trim().toLowerCase()));
+  tagSuggest.input = input;
+  tagSuggest.items = !low ? [] : (S.data?.tags || []).map((t) => t.name)
+    .filter((n) => n.toLowerCase().includes(low) && !have.has(n.toLowerCase()))
+    .sort((a, b) => !a.toLowerCase().startsWith(low) - !b.toLowerCase().startsWith(low) || a.localeCompare(b))
+    .slice(0, 8);
+  tagSuggest.pick = 0;
+  renderTagSuggest();
+}
+
+function renderTagSuggest() {
+  let el = $("#tag-suggest");
+  const input = tagSuggest.input;
+  if (!tagSuggest.items.length || !input?.isConnected) { el?.remove(); return; }
+  if (!el) {
+    el = Object.assign(document.createElement("div"), { id: "tag-suggest" });
+    el.setAttribute("role", "listbox");
+    // mousedown, not click: the cursor stays in the box (taps too).
+    el.addEventListener("mousedown", (e) => {
+      const opt = e.target.closest("[data-i]");
+      e.preventDefault();
+      if (opt) acceptTagSuggest(Number(opt.dataset.i));
+    });
+  }
+  // (Inside the box's dialog, if it's in one: a modal dialog is above everything else.)
+  (input.closest("dialog") || document.body).append(el);
+  const r = input.getBoundingClientRect();
+  Object.assign(el.style, { left: `${r.left}px`, top: `${r.bottom + 2}px`, minWidth: `${Math.min(r.width, 320)}px` });
+  el.innerHTML = tagSuggest.items.map((name, i) => `<div role="option" data-i="${i}" class="${i === tagSuggest.pick ? "on" : ""}"
+    aria-selected="${i === tagSuggest.pick}">🏷 ${h(name)}</div>`).join("");
+  // (Above the box, when there's no room below it.)
+  if (r.bottom + 2 + el.offsetHeight > innerHeight && r.top - 2 - el.offsetHeight > 0) el.style.top = `${r.top - 2 - el.offsetHeight}px`;
+}
+
+function acceptTagSuggest(i = tagSuggest.pick) {
+  const input = tagSuggest.input, name = tagSuggest.items[i];
+  if (!input || !name) return;
+  const { start, end } = tagAtCursor(input);
+  const head = input.value.slice(0, start), tail = input.value.slice(end);
+  const text = `${head ? " " : ""}${name}, `;
+  input.value = head + text + tail.replace(/^,\s*/, "");
+  const caret = head.length + text.length;
+  input.setSelectionRange(caret, caret);
+  tagSuggest.items = [];
+  renderTagSuggest();
+}
+
+document.addEventListener("input", (e) => { if (e.target.matches?.(".tags-input")) updateTagSuggest(e.target); });
+document.addEventListener("keydown", (e) => {
+  if (!tagSuggest.items.length || e.target !== tagSuggest.input) return;
+  const n = tagSuggest.items.length;
+  if ((e.key === "Tab" && !e.shiftKey) || e.key === "Enter") { e.preventDefault(); acceptTagSuggest(); }
+  else if (e.key === "ArrowDown") { e.preventDefault(); tagSuggest.pick = (tagSuggest.pick + 1) % n; renderTagSuggest(); }
+  else if (e.key === "ArrowUp") { e.preventDefault(); tagSuggest.pick = (tagSuggest.pick - 1 + n) % n; renderTagSuggest(); }
+  else if (e.key === "Escape") { e.preventDefault(); e.stopPropagation(); tagSuggest.items = []; renderTagSuggest(); }  // (not the dialog)
+}, true);
+document.addEventListener("focusout", (e) => {
+  if (e.target === tagSuggest.input) { tagSuggest.items = []; renderTagSuggest(); }
+});
+// (Scrolling would leave them behind: put away.)
+document.addEventListener("scroll", () => { if (tagSuggest.items.length) { tagSuggest.items = []; renderTagSuggest(); } }, true);
+
 // ---- context menu --------------------------------------------------------
 
 const DEFER_UNITS = { m: ["minute", 60e3], h: ["hour", 3600e3], d: ["day"], w: ["week"], mo: ["month"] };

@@ -34,9 +34,21 @@ function shoppingRows(listId = null) {
     const inv = inventoryById(it.inventory_id);
     if (!inv || (listId !== null && shoppingListFor(inv) !== listId)) continue;
     const p = it.product_id && productById(it.product_id);
-    const need = Math.max((it.restock_to ?? it.keep_at_least) - it.quantity, 1);
+    // (Enough for its own minimum, and for what its places' own minimums can't get by moving.)
+    const own = it.keep_at_least != null && it.quantity < it.keep_at_least ? (it.restock_to ?? it.keep_at_least) - it.quantity : 0;
+    const need = Math.max(own, placeBuy(it), 1);
     rows.push({ key: `low:${it.id}`, kind: "low", item: it, name: it.name, brand: it.brand, unit: it.unit,
-      category: it.category, image: pictureOf(it), critical: !!p?.critical, need, inv, url: p?.url || it.url || "", tags: allTags(it) });
+      category: catsOf(it)[0] || "", image: pictureOf(it), critical: !!p?.critical, need, inv, url: p?.url || it.url || "", tags: allTags(it) });
+  }
+  // Something to move between its places (Fresca: 4 to the upstairs fridge, from downstairs), to
+  // fill a place's own minimum from what another has over its own.
+  for (const it of S.data.items || []) {
+    const inv = inventoryById(it.inventory_id);
+    if (!inv || (listId !== null && shoppingListFor(inv) !== listId)) continue;
+    for (const m of placeShortfall(it).moves) {
+      rows.push({ key: `move:${it.id}:${m.from}:${m.to}`, kind: "move", item: it, move: m, name: it.name, brand: it.brand, unit: it.unit,
+        category: "Move between places", image: pictureOf(it), critical: false, inv, url: "", tags: [], need: 0 });
+    }
   }
   // A class (any brand of baking soda) low in an inventory: one row for it, never its brands.
   for (const { cls, inv: invId, total, stock } of lowClasses()) {
@@ -44,14 +56,14 @@ function shoppingRows(listId = null) {
     if (!inv || (listId !== null && shoppingListFor(inv) !== listId)) continue;
     const last = classLast(invId, cls);
     rows.push({ key: `class:${invId}:${cls.id}`, kind: "class", cls, total, stock, name: cls.name, brand: "", unit: cls.unit,
-      category: cls.category, image: last?.image || "", critical: !!cls.critical, inv, url: "", tags: cls.tags || [],
+      category: catsOf(cls)[0] || [...new Set(classItems(invId, cls).flatMap(catsOf))].sort(natural)[0] || "", image: last?.image || "", critical: !!cls.critical, inv, url: "", tags: cls.tags || [],
       need: Math.max((stock.restock_to ?? stock.keep_at_least) - total, 1) });
   }
   for (const e of S.data.shopping_entries || []) {
     if (listId !== null && e.list_id !== listId) continue;
     const p = e.product;
     rows.push({ key: `entry:${e.id}`, kind: "entry", entry: e, name: p ? p.name : e.name, brand: p?.brand || "",
-      unit: p?.unit || "", category: p?.category || "", image: p?.image || "", critical: !!(e.critical || p?.critical), url: p?.url || "",
+      unit: p?.unit || "", category: catsOf(p)[0] || "", image: p?.image || "", critical: !!(e.critical || p?.critical), url: p?.url || "",
       need: e.quantity, inv: e.inventory_id && inventoryById(e.inventory_id),
       tags: (e.product_id && productById(e.product_id)?.tags) || p?.tags || [] });
   }
@@ -59,7 +71,7 @@ function shoppingRows(listId = null) {
 }
 
 // The product a row is of (what's low, or a product added), if there is one.
-const shoppingProductId = (r) => (r.kind === "low" ? r.item.product_id : r.kind === "class" ? null : r.entry.product_id) || null;
+const shoppingProductId = (r) => (r.kind === "low" || r.kind === "move" ? r.item.product_id : r.kind === "class" ? null : r.entry.product_id) || null;
 
 // A class's products, the one last counted (in or out) in an inventory first: likeliest
 // to be the one bought again.
@@ -76,7 +88,10 @@ function shoppingRow(r) {
   const unit = shownUnit(r.unit);
   const meta = [
     r.brand ? `<span class="iv-brand">${h(r.brand)}</span>` : "",
-    r.kind === "low" ? `<span class="iv-low">Low: ${fmtQty(r.item.quantity)} left, keep ${fmtQty(r.item.keep_at_least)}</span>` : "",
+    r.kind === "low" ? `<span class="iv-low">${r.item.keep_at_least != null && r.item.quantity < r.item.keep_at_least
+      ? `Low: ${fmtQty(r.item.quantity)} left, keep ${fmtQty(r.item.keep_at_least)}`
+      : `Low in ${h(r.item.places.filter(lowAt).map((p) => placePath(p.location_id)).join(", "))}`}</span>` : "",
+    r.kind === "move" ? `<span class="sh-move">Move ${fmtQty(r.move.n)} to <b>${h(placePath(r.move.to))}</b>, from ${h(placePath(r.move.from))}</span>` : "",
     r.kind === "class" ? `<span>🧺 any brand</span><span class="iv-low">Low: ${fmtQty(r.total)} left, keep ${fmtQty(r.stock.keep_at_least)}</span>` : "",
     r.need ? `<span>Get ${fmtQty(r.need)}${unit ? ` ${h(unit)}` : ""}</span>` : "",
     r.inv ? `<span>for ${h(r.inv.name)}</span>` : r.kind === "entry" && !r.entry.product_id ? '<span class="muted">one-off</span>' : "",
@@ -85,15 +100,15 @@ function shoppingRow(r) {
     r.url ? `<a class="sh-link" href="${h(r.url)}" target="_blank" rel="noopener noreferrer" title="${h(r.url)}">${h(hostOf(r.url) || "Its page")} ↗</a>` : "",
   ].filter(Boolean).join("");
   return `<div class="sh-row${r.critical ? " critical" : ""}" data-sh="${r.key}">
-    <input type="checkbox" class="sh-tick" aria-label="Got it: ${h(r.name)}" title="Got it">
+    <input type="checkbox" class="sh-tick" aria-label="${r.kind === "move" ? "Moved" : "Got it"}: ${h(r.name)}" title="${r.kind === "move" ? "Moved them" : "Got it"}">
     ${r.image ? `<img class="iv-thumb" src="${h(r.image)}" alt="" loading="lazy">` : '<span class="iv-thumb"></span>'}
     <div class="row-body">${r.kind === "class"
       ? `<button type="button" class="link sh-name sh-open-class" title="Open the class: its products, and how many to keep">${h(r.name)}</button>`
       : shoppingProductId(r)
       ? `<button type="button" class="link sh-name sh-open" title="Open the product">${h(r.name)}</button>`
       : `<span class="sh-name">${h(r.name)}</span>`}${meta ? `<div class="meta">${meta}</div>` : ""}</div>
-    <button type="button" class="sh-crit${r.critical ? " on" : ""}" title="${r.critical ? "Critical: in Focus too (tap: not critical)" : "Make it critical: in Focus too"}"
-      aria-pressed="${r.critical}" aria-label="Critical">⚡</button>
+    ${r.kind === "move" ? "" : `<button type="button" class="sh-crit${r.critical ? " on" : ""}" title="${r.critical ? "Critical: in Focus too (tap: not critical)" : "Make it critical: in Focus too"}"
+      aria-pressed="${r.critical}" aria-label="Critical">⚡</button>`}
     ${r.kind === "entry" ? '<button type="button" class="icon sh-del" title="Take it off the list" aria-label="Take it off the list">✕</button>' : ""}
   </div>`;
 }
@@ -214,6 +229,13 @@ async function gotShopping(key) {
     return toast(`Got ${e.name}.`, () => addToShopping({ name: e.name, quantity: e.quantity, critical: e.critical }));
   }
   if (r.kind === "class") return gotClass(r);
+  if (r.kind === "move") {
+    // (Moved: from the place with some over its own minimum, to the one short.)
+    const res = await api("POST", `/items/${r.item.id}/move`, { from: r.move.from, to: r.move.to, quantity: r.move.n });
+    if (res?.item) replaceItem(res.item);
+    render();
+    return res && toast(`Moved ${fmtQty(res.moved)} ${r.name} to ${placePath(r.move.to)}.`);
+  }
   const got = prompt(`How many ${unit ? unit + " of " : ""}“${r.name}” did you get?`, fmtQty(r.need || 1));
   const n = Number(got);
   if (got === null || !(n > 0)) return render();

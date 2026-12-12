@@ -156,6 +156,9 @@ KINDS = {
             ("keep_at_least", "REAL"),
             ("restock_to", "REAL"),
             ("buy_task_id", "INTEGER REFERENCES task_data(id) ON DELETE SET NULL"),
+            # how many to buy when it's low, if not what the minimum works out to (chosen on the
+            # shopping list; forgotten once some are counted in)
+            ("buy_quantity", "REAL"),
             # lent to whom (a name), since when, and the Waiting task to get it back
             ("lent_to", "TEXT"),
             ("lent_on", "TEXT"),
@@ -388,6 +391,7 @@ CREATE TABLE IF NOT EXISTS class_stock (
     inventory_id  INTEGER NOT NULL REFERENCES inventories(id) ON DELETE CASCADE,
     keep_at_least REAL,
     restock_to    REAL,
+    buy_quantity  REAL,  -- how many to buy when low, if not what the minimum works out to
     PRIMARY KEY (class_id, inventory_id)
 );
 
@@ -954,7 +958,7 @@ def migrate(conn):
     item_cols = {r["name"] for r in conn.execute("PRAGMA table_info(item_data)")}
     for col, ddl in (("brand", "TEXT NOT NULL DEFAULT ''"), ("category", "TEXT NOT NULL DEFAULT ''"),
                      ("store", "TEXT NOT NULL DEFAULT ''"), ("url", "TEXT"),
-                     ("product_id", "INTEGER REFERENCES products(id) ON DELETE SET NULL")):
+                     ("product_id", "INTEGER REFERENCES products(id) ON DELETE SET NULL"), ("buy_quantity", "REAL")):
         if item_cols and col not in item_cols:
             conn.execute(f"ALTER TABLE item_data ADD COLUMN {col} {ddl}")
     if not legacy and "assigned_to" not in {r["name"] for r in conn.execute("PRAGMA table_info(task_data)")}:
@@ -983,6 +987,9 @@ def migrate(conn):
         conn.execute("ALTER TABLE products ADD COLUMN class_id INTEGER REFERENCES product_classes(id) ON DELETE SET NULL")
     if product_cols:
         conn.execute("CREATE INDEX IF NOT EXISTS products_class ON products(class_id)")
+    stock_cols = {r["name"] for r in conn.execute("PRAGMA table_info(class_stock)")}
+    if stock_cols and "buy_quantity" not in stock_cols:
+        conn.execute("ALTER TABLE class_stock ADD COLUMN buy_quantity REAL")
     inv_cols = {r["name"] for r in conn.execute("PRAGMA table_info(inventories)")}
     if inv_cols and "shopping_list_id" not in inv_cols:
         conn.execute("ALTER TABLE inventories ADD COLUMN shopping_list_id INTEGER REFERENCES shopping_lists(id) ON DELETE SET NULL")

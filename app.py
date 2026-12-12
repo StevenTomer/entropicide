@@ -1942,7 +1942,7 @@ def item_fields(data):
     for key, value in data.items():
         if shared_fields("item", key, value, out):
             continue
-        if key in ("quantity", "keep_at_least", "restock_to"):
+        if key in ("quantity", "keep_at_least", "restock_to", "buy_quantity"):
             if value in (None, "") and key != "quantity":
                 out[key] = None
                 continue
@@ -2212,13 +2212,22 @@ def delete_class(class_id):
 @login_required
 def set_class_stock(class_id):
     """A class's minimum in an inventory: {inventory_id, keep_at_least, restock_to} (both empty:
-    none). Whoever may change the inventory may change it."""
+    none). Or, alone, {inventory_id, buy_quantity}: how many to buy when it's low, if not what the
+    minimum works out to (empty: that). Whoever may change the inventory may change it."""
     data, conn = body(), db.get_db()
     product_class(class_id)
     try:
         inv = owned("inventories", int(data.get("inventory_id") or 0))
     except (ValueError, TypeError):
         return bad("Say which inventory.")
+    if "buy_quantity" in data and not {"keep_at_least", "restock_to"} & set(data):
+        try:
+            n = item_fields({"buy_quantity": data["buy_quantity"]})["buy_quantity"]
+        except ValueError:
+            return bad("How many to buy is a number, from 0 up.")
+        conn.execute("UPDATE class_stock SET buy_quantity = ? WHERE class_id = ? AND inventory_id = ?", (n, class_id, inv["id"]))
+        conn.commit()
+        return jsonify(class_id=class_id, inventory_id=inv["id"], buy_quantity=n)
     try:
         nums = item_fields({k: data.get(k) for k in ("keep_at_least", "restock_to")})
     except ValueError:
@@ -2329,6 +2338,17 @@ def set_places(item, places):
     conn.executemany("INSERT INTO item_places (item_id, location_id, quantity, keep_at_least, position) VALUES (?, ?, ?, ?, ?)",
                      [(item["id"], loc, q, keep, i) for i, (loc, q, keep) in enumerate(rows)])
     settle_places(item["id"])
+
+
+def counted_in(item_id):
+    """Some of a thing came in: how many to buy is worked out afresh next time (its own, and its
+    class's in that inventory). Not committed."""
+    conn = db.get_db()
+    it = conn.execute("SELECT i.inventory_id, p.class_id FROM items i LEFT JOIN products p ON p.id = i.product_id WHERE i.id = ?",
+                      (item_id,)).fetchone()
+    conn.execute("UPDATE items SET buy_quantity = NULL WHERE id = ? AND buy_quantity IS NOT NULL", (item_id,))
+    if it and it["class_id"]:
+        conn.execute("UPDATE class_stock SET buy_quantity = NULL WHERE class_id = ? AND inventory_id = ?", (it["class_id"], it["inventory_id"]))
 
 
 def item_here(inventory_id, product_id, but=None):
@@ -2541,6 +2561,7 @@ def count_item():
                                            **({"used_up": data["used_up"]} if "used_up" in data else {})}
             item_id = write_item({"inventory_id": inv["id"], "location_id": data.get("location_id"),
                                   **({"product_id": product_id} if product_id else about), "quantity": max(delta, 0)})
+            counted_in(item_id)
             conn.commit()
             return jsonify(item=items_json([can_see("items", item_id)])[0], before=0, after=max(delta, 0), made=True), 201
         if not may_change(item):
@@ -2564,12 +2585,16 @@ def count_item():
                          (max(at + delta, 0), item["id"], loc))
             settle_places(item["id"])
             conn.execute("UPDATE items SET updated_at = ? WHERE id = ?", (utcnow(), item["id"]))
+            if delta > 0:
+                counted_in(item["id"])
             conn.commit()
             after = item["quantity"] + max(at + delta, 0) - at
             return jsonify(item=items_json([can_see("items", item["id"])])[0], before=item["quantity"], after=after, place=loc)
         before = item["quantity"]
         after = max(before + delta, 0)
         conn.execute("UPDATE items SET quantity = ?, updated_at = ? WHERE id = ?", (after, utcnow(), item["id"]))
+        if delta > 0:
+            counted_in(item["id"])
         if code and data.get("item_id") and item["product_id"]:  # (counted by id with a new code: it's this one's now)
             set_product_codes(item["product_id"], [code], add=True)
     except (ValueError, TypeError) as e:

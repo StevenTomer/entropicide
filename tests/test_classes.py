@@ -29,7 +29,7 @@ def test_a_class_of_brands(app, user_client):
     cls = c.get_json()
     assert (cls["name"], cls["unit"], cls["critical"]) == ("Baking soda", "boxes", False)
     d = data(ann)
-    assert d["class_stock"] == [{"class_id": cls["id"], "inventory_id": inv, "keep_at_least": 2, "restock_to": 3}]
+    assert d["class_stock"] == [{"class_id": cls["id"], "inventory_id": inv, "keep_at_least": 2, "restock_to": 3, "buy_quantity": None}]
     assert {i["brand"]: i["keep_at_least"] for i in d["items"]} == {"Arm & Hammer": None, "Great Value": None}
     # The store brand joins from its own side (and leaves again).
     assert ann.patch(f"/api/products/{store['product_id']}", json={"class_id": cls["id"]}, headers=H).get_json()["class_id"] == cls["id"]
@@ -120,3 +120,26 @@ def test_tags_on_products_and_classes(app, user_client):
     ann.delete(f"/api/tags/{tags['Gluten free baking mixes']}", headers=H)
     assert data(ann)["product_classes"][0]["tags"] == []
     assert rows(app, "SELECT COUNT(*) AS n FROM class_tags") == [{"n": 0}]
+
+
+def test_how_many_to_buy_can_be_chosen(user_client):
+    """On the shopping list, how many to buy of what's low (or a low class) can be other than what
+    the minimum works out to; once some are counted in, it's worked out afresh."""
+    ann = user_client("ann")
+    inv = ann.post("/api/inventories", json={"name": "Pantry"}, headers=H).get_json()["id"]
+    soup = count(ann, inv, code="01", delta=1, name="Soup").get_json()["item"]
+    ann.patch(f"/api/items/{soup['id']}", json={"keep_at_least": 3}, headers=H)
+    assert ann.patch(f"/api/items/{soup['id']}", json={"buy_quantity": 6}, headers=H).get_json()["buy_quantity"] == 6
+    count(ann, inv, item_id=soup["id"], delta=-1)  # (using some doesn't change it)
+    assert {i["name"]: i["buy_quantity"] for i in data(ann)["items"]}["Soup"] == 6
+    count(ann, inv, item_id=soup["id"], delta=2)
+    assert {i["name"]: i["buy_quantity"] for i in data(ann)["items"]}["Soup"] is None
+    # A class's, in an inventory: set alone (its minimum stays), and forgotten when a brand comes in.
+    a = count(ann, inv, code="02", delta=0, name="Baking soda").get_json()["item"]
+    cls = ann.post("/api/classes", json={"name": "Baking soda", "products": [a["product_id"]]}, headers=H).get_json()
+    ann.put(f"/api/classes/{cls['id']}/stock", json={"inventory_id": inv, "keep_at_least": 2}, headers=H)
+    r = ann.put(f"/api/classes/{cls['id']}/stock", json={"inventory_id": inv, "buy_quantity": 4}, headers=H).get_json()
+    assert r["buy_quantity"] == 4
+    assert data(ann)["class_stock"] == [{"class_id": cls["id"], "inventory_id": inv, "keep_at_least": 2, "restock_to": None, "buy_quantity": 4}]
+    count(ann, inv, item_id=a["id"], delta=1)
+    assert data(ann)["class_stock"][0]["buy_quantity"] is None

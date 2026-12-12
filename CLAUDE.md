@@ -123,7 +123,9 @@ venv/bin/python manage.py create-user me --admin      # uses ./data/entropicide.
   otherwise it's the item's `location_id` and `quantity`, as ever); the item's `quantity` is their
   sum and `location_id` the first (app.py `settle_places`, `set_places`; `/api/items/count` takes
   the place, `/api/items/<id>/move`). The browser reads both cases through `placesOf`; a place's own
-  minimum gives Shopping "move" lines and what to buy (`placeShortfall`).
+  minimum gives Shopping "move" lines and what to buy (`placeShortfall`). How many to buy of what's
+  low can be chosen on the list (`item_data.buy_quantity`, `class_stock.buy_quantity`; null: worked
+  out), and is forgotten when some are counted in (app.py `counted_in`).
   Barcode lookups (`look_up`) use Open Food Facts, UPCitemdb, and Walmart product pages, found
   through Serper with the user's key, or a pasted link. Walmart's search page refuses programs;
   don't try to get past that. A lookup's picture is fetched only by a server-side token

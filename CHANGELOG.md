@@ -20,6 +20,8 @@ Settings → Troubleshooting.
   under each; − asks which place. Things in one place are unchanged.
 - **📷 Scan on the shopping list:** scan a barcode to put its product on the list, making a new
   product if need be. Products needn't be in any inventory (bagels): bought, they're just ticked off.
+  Every line on the list has − / + for how many to get: what's running low starts at what its
+  minimum works out to, and can be changed to buy more or fewer (until some are counted in).
 - **A class's shop link:** a class on the shopping list (any brand of baking soda) has the shop
   link of one of its brands, when one has one, to order it there.
 - **Several categories:** a product or class can be in more than one (Strawberry jam: Sandwiches

@@ -437,17 +437,28 @@ function classGroupedRows(items) {
   return html;
 }
 
+// Its minimum (Keep at least, and Buy back up to), on its row: red, and "Low", when it's below.
+// (One of a class shows the class's, on the class's line; a thing in several places, its
+// places' own, on their rows.)
+function minimumText(it) {
+  if (!it.used_up || classOf(it)) return "";
+  if (it.keep_at_least == null) return isLow(it) ? '<span class="iv-low">Low</span>' : "";
+  const low = it.quantity < it.keep_at_least;
+  return `<span class="${low ? "iv-low" : "iv-min"}" title="Below this, it goes on the shopping list">${low ? "Low: k" : "K"}eep
+    ${fmtQty(it.keep_at_least)}${it.restock_to != null && it.restock_to > it.keep_at_least ? `, up to ${fmtQty(it.restock_to)}` : ""}</span>`;
+}
+
 function itemRow(it, withPlace, inClass = false, at = undefined) {
   const pic = pictureOf(it);
   // (A thing in several places: under one of them, its count there; elsewhere, its places.)
   const here = at !== undefined ? placeOf(it, at) : null;
   const meta = [
-    here ? `<span class="${lowAt(here) ? "iv-low" : "muted"}">${lowAt(here) ? `Low here: keep ${fmtQty(here.keep_at_least)} · ` : ""}${fmtQty(it.quantity)} in all</span>`
+    here ? `<span class="${lowAt(here) ? "iv-low" : "muted"}">${here.keep_at_least != null ? `${lowAt(here) ? "Low here: k" : "K"}eep ${fmtQty(here.keep_at_least)} here · ` : ""}${fmtQty(it.quantity)} in all</span>`
       : isSplit(it) ? `<span>${it.places.map((p) => `${h(placePath(p.location_id))} <b class="${lowAt(p) ? "iv-low" : ""}">${fmtQty(p.quantity)}</b>`).join(" · ")}</span>`
       : withPlace && it.location_id ? `<span>${h(placePath(it.location_id))}</span>` : "",
     !withPlace && catsOf(it).length && IV.layout !== "categories" ? `<span>${h(catsOf(it).join(", "))}</span>` : "",
     it.lent_to ? `<span class="iv-lent">Lent to ${h(it.lent_to)}${it.lent_on ? `, ${h(fmtDate(it.lent_on))}` : ""}</span>` : "",
-    isLow(it) ? `<span class="iv-low">Low: keep ${fmtQty(it.keep_at_least)}</span>` : "",
+    minimumText(it),
     inClass ? "" : classChip(it),
     it.group_id ? sharedMeta(it, "item") : "",
     // (What it is, a tap away: its product's page, and its page at a shop.)

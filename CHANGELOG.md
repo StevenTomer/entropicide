@@ -18,6 +18,8 @@ Settings → Troubleshooting.
   place has its own count, and optionally its own minimum; below it, the shopping list says what to
   move there from its other places (and what to buy if they can't spare enough). By place, it's
   under each; − asks which place. Things in one place are unchanged.
+- **The minimum on the inventory list:** each thing's row shows its Keep at least (and Buy back up
+  to): grey, or red with “Low” when it's below.
 - **📷 Scan on the shopping list:** scan a barcode to put its product on the list, making a new
   product if need be. Products needn't be in any inventory (bagels): bought, they're just ticked off.
   Every line on the list has − / + for how many to get: what's running low starts at what its

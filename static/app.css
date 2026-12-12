@@ -1111,6 +1111,7 @@ dialog.draw-dlg:not([open]) { display: none; }
 .iv-qty { min-width: 4.5rem; text-align: center; font-variant-numeric: tabular-nums; font-weight: 600; }
 .iv-qty.out { color: var(--muted); }
 .iv-low { color: var(--danger, #c0392b); }
+.iv-min { color: var(--muted); }
 .iv-lent { color: var(--accent); }
 dialog.iv-scanner { width: 100vw; height: 100dvh; max-width: none; max-height: none; margin: 0; padding: 0; border: 0;
   display: flex; flex-direction: column; background: #000; color: #fff; }
